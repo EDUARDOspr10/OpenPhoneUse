@@ -798,7 +798,7 @@ class DictationFlowTest {
     }
 
     @Test fun silenceCannotOutlastTheSessionLimit() {
-        val short = DictationFlow(6_000, host, maxMs = 4_000)
+        val short = DictationFlow(6_000, host, limitAt = 4_000)
         short.listen()
         host.advanceTo(100)
         short.ready(1)
@@ -806,6 +806,31 @@ class DictationFlowTest {
         assertFalse("end" in host.ui)
         host.advanceTo(4_000)
         assertEquals(listOf("ready", "end", "results:"), host.ui)
+    }
+
+    @Test fun reconnectingLateDoesNotGiveTheTapAnotherMinute() {
+        val deadline = host.now() + DictationFlow.MAX_SESSION_MS
+        flow.listen()
+        host.advanceTo(55_000)
+        flow.error(1, 11)
+        val retry = DictationFlow(6_000, host, limitAt = deadline)
+        retry.listen()
+        host.advanceTo(deadline - 1)
+        assertEquals(listOf("start", "start"), host.service)
+        assertEquals(listOf("error:11"), host.ui)
+
+        host.advanceTo(deadline)
+        assertEquals("cancel", host.service.last())
+        assertEquals(listOf("end", "results:"), host.ui.takeLast(2))
+    }
+
+    @Test fun aRetryThatReachesTheDeadlineBeforeListeningLeavesTheMicClosed() {
+        val deadline = host.now() + DictationFlow.MAX_SESSION_MS
+        host.advanceTo(deadline)
+        DictationFlow(6_000, host, limitAt = deadline).listen()
+        assertTrue(host.service.isEmpty())
+        assertEquals(listOf("end", "results:"), host.ui)
+        assertFalse(host.timerSet)
     }
 
     @Test fun withNoPauseTheWaitCoversOnlyTheFirstWord() {

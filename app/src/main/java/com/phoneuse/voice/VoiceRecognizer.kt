@@ -55,6 +55,11 @@ class VoiceRecognizer(
         waitSeconds: Int = SettingsStore.DEFAULT_DICTATION_WAIT_SECONDS,
         pauseSeconds: Int = waitSeconds,
     ) {
+        val deadlineMs = SystemClock.uptimeMillis() + DictationFlow.MAX_SESSION_MS
+        begin(VoiceStart(languageTag, waitSeconds, pauseSeconds, deadlineMs))
+    }
+
+    private fun begin(start: VoiceStart) {
         val engine = engine
         if (engine == VoiceEngine.Dialog) {
             emit(VoiceEvent.Failed(VoiceError.UNAVAILABLE))
@@ -73,15 +78,15 @@ class VoiceRecognizer(
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, languageTag)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, start.languageTag)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, start.languageTag)
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
         // A draft input asks the service to listen on through pauses. No other request carries a length or a
         // silence extra: without a segmented session they put Google's service into a mode whose final is empty.
-        val segmented = asksForSegments(Build.VERSION.SDK_INT, pauseSeconds, engine)
+        val segmented = asksForSegments(Build.VERSION.SDK_INT, start.pauseSeconds, engine)
         if (segmented) intent.withSegmentedSession()
         // A start that fails is reported through the listener, like any other recognizer error.
-        val started = DictationSession(r, intent, waitSeconds, pauseSeconds, segmented, Listener(id))
+        val started = DictationSession(r, intent, start, segmented, Listener(id, start))
         dictation = started
         started.listen()
     }
@@ -178,7 +183,7 @@ class VoiceRecognizer(
         _state.value = _state.value.reduce(event)
     }
 
-    private inner class Listener(private val id: Int) : RecognitionListener {
+    private inner class Listener(private val id: Int, private val start: VoiceStart) : RecognitionListener {
         private var nextAudioReport = 0L
 
         private fun reportAudioActivity() {
@@ -221,9 +226,15 @@ class VoiceRecognizer(
         override fun onResults(results: Bundle?) = current { finish(texts(results)) }
 
         override fun onError(error: Int) = current {
+            val retry = start.reconnectAfter(error, _state.value)
             // A manual stop that ends in "no match" still has whatever was heard.
             if (_state.value.partial.isNotBlank() && voiceErrorOf(error) == VoiceError.NO_MATCH) {
                 finish(emptyList())
+            } else if (retry != null) {
+                // Destroying another recognizer of this app (the assistant's voice sheet has its own) can shut the
+                // speech service down under this one. A kept recognizer then fails every start until it is made anew.
+                releaseRecognizer()
+                begin(retry)
             } else {
                 val heard = _state.value.partial
                 session++

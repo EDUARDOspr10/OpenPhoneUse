@@ -1,5 +1,7 @@
 package com.phoneuse.model
 
+import com.phoneuse.i18n.tr
+
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
@@ -173,9 +175,20 @@ class ChatCompletionsClient(
         try {
             return withContext(Dispatchers.IO) { cancellable(request, onTextDelta) }
         } catch (e: ModelException) {
-            if (e.status == 401 || e.status == 403) throw ModelException(e.status, endpoint.unauthorizedMessage)
+            if (e.status == 401 || e.status == 403) throw ModelException(e.status, keyRefused(e.status, e.message))
             throw e
         }
+    }
+
+    /**
+     * The key message with the provider's own reason, so a rejected key and a missing one read differently (#45).
+     * The key itself is masked out of the reason, and a request that carried no key says so.
+     */
+    private fun keyRefused(status: Int, reason: String?): String {
+        val key = apiKey.trim()
+        val said = reason?.let { if (key.length >= 4) it.replace(key, "***") else it }?.trim().orEmpty()
+        val head = if (key.isEmpty()) "HTTP $status, " + tr("no API key was sent", "API 키를 보내지 않았어요") else "HTTP $status"
+        return endpoint.unauthorizedMessage + " (" + head + (if (said.isNotEmpty()) ": $said" else "") + ")"
     }
 
     private suspend fun cancellable(request: Request, onTextDelta: (String) -> Unit): ModelTurn = coroutineScope {

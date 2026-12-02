@@ -114,7 +114,7 @@ class LoopbackServer(
             respond(client, 400, page(tr("No sign-in code received. Please try again in the app", "로그인 코드가 없어요. 앱에서 다시 시도해 주세요")))
             throw AuthException(tr("Didn't receive a sign-in code", "로그인 코드를 받지 못했어요"))
         }
-        respond(client, 200, page(tr("Signed in. You can go back to the app", "로그인 완료. 앱으로 돌아가세요")))
+        respond(client, 200, page(tr("Signed in. Go back to OpenPhoneUse to finish signing in", "로그인 완료. OpenPhoneUse로 돌아가야 로그인이 끝나요")))
         return url.queryParameterNames.associateWith { url.queryParameter(it).orEmpty() }
     }
 

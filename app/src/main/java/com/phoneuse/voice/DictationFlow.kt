@@ -14,7 +14,7 @@ package com.phoneuse.voice
  * The mic waits [waitMs] for the first words and [pauseMs] after the last ones. With a [pauseMs] of zero the
  * service's own end of speech ends the session, which is what a screen that sends without a tap wants. A sound
  * with no words in it, such as a cough, does not end the wait for the first words. However much is said, the
- * session ends [maxMs] after the tap.
+ * session ends at [limitAt], the deadline set by the original tap even if the recognizer is replaced.
  *
  * Done ([stop]) and Cancel ([close]) never wait out the rest of the pause.
  *
@@ -24,7 +24,7 @@ internal class DictationFlow(
     waitMs: Long,
     private val host: Host,
     private val pauseMs: Long = waitMs,
-    private val maxMs: Long = MAX_SESSION_MS,
+    private val limitAt: Long = host.now() + MAX_SESSION_MS,
     private val segmented: Boolean = false,
 ) {
     interface Host {
@@ -62,9 +62,6 @@ internal class DictationFlow(
 
     private val window = DictationWindow(waitMs, pauseMs, host.now())
 
-    /** When the session ends whatever is being said. Set by the first [listen]. */
-    private var limitAt = Long.MAX_VALUE
-
     /** The utterance whose callbacks count. Callbacks of older ones are ignored. */
     private var turn = 0
 
@@ -86,16 +83,17 @@ internal class DictationFlow(
     /** Opens the mic, or opens it again for the next utterance. */
     fun listen() {
         if (closed) return
+        startedAt = host.now()
+        if (startedAt >= limitAt) {
+            expire()
+            return
+        }
         val id = ++turn
         open = true
         speaking = false
         ended = false
         resumed = false
-        startedAt = host.now()
-        if (id == 1) {
-            limitAt = startedAt + maxMs
-            host.after(maxMs, ::expire)
-        }
+        if (id == 1) host.after(limitAt - startedAt, ::expire)
         if (!host.start(id)) error(id, ERROR_CLIENT)
     }
 

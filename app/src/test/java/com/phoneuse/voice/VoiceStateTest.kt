@@ -26,7 +26,36 @@ class VoiceStateTest {
         assertFalse(asksForSegments(37, pauseSeconds = 6, VoiceEngine.OnDevice))
     }
 
+    @Test fun aStartThatFindsTheServiceGoneIsMadeOnceMoreOnANewRecognizer() {
+        val serverDisconnected = 11
+        assertTrue(shouldReconnect(serverDisconnected, heard = "", alreadyTried = false, listening = true))
+        // Once per tap, or a service that stays away would be started in a loop.
+        assertFalse(shouldReconnect(serverDisconnected, heard = "", alreadyTried = true, listening = true))
+        // Words already heard are kept the usual way, through onInterrupted.
+        assertFalse(shouldReconnect(serverDisconnected, heard = "turn off", alreadyTried = false, listening = true))
+        // After Done the mic must not open again by itself.
+        assertFalse(shouldReconnect(serverDisconnected, heard = "", alreadyTried = false, listening = false))
+        // Network trouble and a busy service are reported as before.
+        assertFalse(shouldReconnect(2, heard = "", alreadyTried = false, listening = true))
+        assertFalse(shouldReconnect(8, heard = "", alreadyTried = false, listening = true))
+    }
+
     private fun run(vararg events: VoiceEvent): VoiceState = events.fold(VoiceState()) { s, e -> s.reduce(e) }
+
+    @Test fun reconnectKeepsTheLanguageAndTimingChosenForThisTap() {
+        val listening = run(VoiceEvent.Start)
+        val serverDisconnected = 11
+        // The sheet ends at the service's own pause; a draft waits through the user's chosen pause.
+        for (pause in listOf(VoiceRecognizer.SERVICE_PAUSE, 10)) {
+            val start = VoiceStart("ja-JP", waitSeconds = 10, pauseSeconds = pause, deadlineMs = 64_000L)
+            val retry = requireNotNull(start.reconnectAfter(serverDisconnected, listening))
+            assertEquals("ja-JP", retry.languageTag)
+            assertEquals(10, retry.waitSeconds)
+            assertEquals(pause, retry.pauseSeconds)
+            assertEquals(start.deadlineMs, retry.deadlineMs)
+            assertNull(retry.reconnectAfter(serverDisconnected, listening))
+        }
+    }
 
     @Test fun partialResultsShowLiveAndFinalEndsTheSession() {
         val listening = run(VoiceEvent.Start, VoiceEvent.Ready, VoiceEvent.Partial("내일 날씨"), VoiceEvent.Partial("내일 날씨 알려줘 "))
