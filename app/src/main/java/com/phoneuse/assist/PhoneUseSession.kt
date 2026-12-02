@@ -100,6 +100,7 @@ import androidx.compose.foundation.layout.height
 import com.phoneuse.app.AppGraph
 import com.phoneuse.app.AssistAction
 import com.phoneuse.app.FontSize
+import com.phoneuse.app.dictationWaitNow
 import com.phoneuse.app.voiceLanguageNow
 import com.phoneuse.app.Source
 import com.phoneuse.app.ThemeMode
@@ -108,6 +109,7 @@ import com.phoneuse.model.OpenAiResponsesClient
 import com.phoneuse.screen.TreeCompressor
 import com.phoneuse.service.AccessibilityTreeReader
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -341,9 +343,11 @@ private fun AssistSheet(
             if (mayListen()) {
                 // The microphone opens once the sheet has focus. If focus never arrives, the editor opens instead.
                 withTimeoutOrNull(FOCUS_WAIT_MS) { snapshotFlow { windowInfo.isWindowFocused }.first { it } }
+                val savedWait = async { AppGraph.dictationWaitNow() }
                 val language = AppGraph.voiceLanguageNow()
+                val wait = savedWait.await()
                 if (!inputChosen && windowInfo.isWindowFocused && mayListen()) {
-                    voice.start(speechLanguageTag(language, Locale.getDefault()))
+                    voice.start(speechLanguageTag(language, Locale.getDefault()), wait, VoiceRecognizer.SERVICE_PAUSE)
                 }
             }
             suggestions = AssistSuggestions.NONE
