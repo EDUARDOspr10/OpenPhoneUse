@@ -134,7 +134,34 @@ class ChatCompletionsClientTest {
             fail("expected ModelException")
         } catch (e: ModelException) {
             assertEquals(401, e.status)
-            assertEquals("check the key", e.message)
+            assertEquals("check the key (HTTP 401: bad key)", e.message)
+        }
+    }
+
+    // #45: the provider's own reason tells a rejected key from a missing one, and never repeats the key.
+
+    @Test fun aRejectedKeyShowsTheProvidersReasonWithoutTheKey() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":{"message":"Key test-key is disabled"}}"""))
+        try {
+            client().next("i", listOf(InputItem.UserText("go")), emptyList()) {}
+            fail("expected ModelException")
+        } catch (e: ModelException) {
+            assertEquals(403, e.status)
+            assertEquals("check the key (HTTP 403: Key *** is disabled)", e.message)
+        }
+    }
+
+    @Test fun aMissingKeyIsNamedAndSendsNoHeader() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"No auth credentials found"}"""))
+        try {
+            ChatCompletionsClient(endpoint(), " ", ModelOptions("m", fast = false, effort = "low"), http)
+                .next("i", listOf(InputItem.UserText("go")), emptyList()) {}
+            fail("expected ModelException")
+        } catch (e: ModelException) {
+            assertEquals(401, e.status)
+            assertTrue(e.message, e.message!!.startsWith("check the key (HTTP 401, "))
+            assertTrue(e.message, e.message!!.contains("No auth credentials found"))
+            assertNull(server.takeRequest().getHeader("Authorization"))
         }
     }
 
