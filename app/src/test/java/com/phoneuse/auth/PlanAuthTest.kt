@@ -84,6 +84,7 @@ class PlanAuthTest {
 
     private fun tokenClient() = PlanTokenClient(
         http, server.url("/token").toString(), issuer.url("/jwks").toString(), issuer.url("/discovery").toString(), listOf(0, 0),
+        exchangeRetryMs = listOf(0, 0),
     ) { now }
 
     private fun claims(nonce: String, aud: String = "oaiapp_1", iss: String = "https://auth.openai.com", sub: String = "user-1") =
@@ -294,6 +295,55 @@ class PlanAuthTest {
         }
         assertFalse(PlanAuth(store, tokenClient()) { now }.onUnauthorized())
         assertNull(store.t)
+    }
+
+    // The exchange runs while the browser is in front, where some phones cut an app's network off (issue #34).
+
+    @Test fun aNetworkFailureAtTheCodeExchangeIsTriedAgain() = runBlocking {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        server.enqueue(tokenAnswer("N1"))
+        val t = tokenClient().exchange("oaiapp_1", "CODE", "VERIFIER", "r", "N1")
+        assertEquals("AT", t.accessToken)
+        assertEquals("RT", t.refreshToken)
+    }
+
+    @Test fun aCodeExchangeThatNeverGetsThroughNamesTheFailure() = runBlocking {
+        // One first try and the two repeats of the test client; a fourth would have worked.
+        repeat(3) { server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START)) }
+        server.enqueue(tokenAnswer("N1"))
+        try {
+            tokenClient().exchange("oaiapp_1", "CODE", "VERIFIER", "r", "N1")
+            fail("expected AuthException")
+        } catch (e: AuthException) {
+            assertNull(e.status)
+            assertTrue(e.message, e.message!!.startsWith("네트워크 오류로 로그인 서버에 연결할 수 없어요 ("))
+            assertTrue(e.message, e.message!!.endsWith("Exception)"))
+        }
+    }
+
+    @Test fun aRefusedCodeExchangeIsNotTriedAgain() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"invalid_grant"}"""))
+        server.enqueue(tokenAnswer("N1"))
+        try {
+            tokenClient().exchange("oaiapp_1", "CODE", "VERIFIER", "r", "N1")
+            fail("expected AuthException")
+        } catch (e: AuthException) {
+            assertEquals("invalid_grant", e.code)
+            assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test fun aNetworkFailureFetchingTheSigningKeysIsTriedAgain() = runBlocking {
+        jwksAnswer = MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+        server.enqueue(tokenAnswer("N1"))
+        val client = PlanTokenClient(
+            http, server.url("/token").toString(), issuer.url("/jwks").toString(), issuer.url("/discovery").toString(), listOf(0, 0),
+            exchangeRetryMs = listOf(0, 0),
+            beforeRetry = { jwksAnswer = null },
+        ) { now }
+        assertEquals("AT", client.exchange("oaiapp_1", "CODE", "VERIFIER", "r", "N1").accessToken)
+        // The code was spent once: only the keys were fetched again.
+        assertEquals(1, server.requestCount)
     }
 
     @Test fun loginRegistersOnceKeepsTheIssuedIdAndSavesTheSignIn() = runBlocking {

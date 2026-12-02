@@ -191,16 +191,26 @@ class PlanTokenClient(
     private val discoveryUrl: String = PlanConfig.DISCOVERY_URL,
     /** The waits before each repeat of a revocation that met a network failure or a 5xx. */
     private val revokeBackoffMs: List<Long> = listOf(1_000, 3_000),
+    /**
+     * The waits before each repeat of a code exchange call that never got an answer. The exchange runs while the
+     * browser is in front, and some phones cut a background app off the network until it is back in front (#34):
+     * about 90 s, so the user has time to come back, and the code is still valid.
+     */
+    private val exchangeRetryMs: List<Long> = listOf(1_000, 2_000, 4_000, 8_000, 15_000, 30_000, 30_000),
+    /** Runs before each such repeat (tests). */
+    private val beforeRetry: () -> Unit = {},
     private val now: () -> Long = { System.currentTimeMillis() / 1000 },
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
     /** Exchanges [code]; checks the ID token's signature, issuer, audience, expiry and [nonce], and that it names a subject. */
     suspend fun exchange(clientId: String, code: String, verifier: String, redirectUri: String, nonce: String): PlanTokens {
-        val res = post(
-            "grant_type" to "authorization_code", "client_id" to clientId, "code" to code,
-            "code_verifier" to verifier, "redirect_uri" to redirectUri, "resource" to PlanConfig.RESOURCE,
-        )
+        val res = throughNetworkTrouble {
+            post(
+                "grant_type" to "authorization_code", "client_id" to clientId, "code" to code,
+                "code_verifier" to verifier, "redirect_uri" to redirectUri, "resource" to PlanConfig.RESOURCE,
+            )
+        }
         val idToken = res.str("id_token") ?: throw AuthException(tr("The sign-in response has no id_token", "로그인 응답에 id_token이 없어요"))
         val claims = checkIdToken(idToken, clientId, nonce)
         val scopes = res.str("scope")?.split(' ')?.filter { it.isNotBlank() }.orEmpty()
@@ -272,7 +282,7 @@ class PlanTokenClient(
 
     private suspend fun checkIdToken(idToken: String, clientId: String, nonce: String): JsonObject {
         // The keys are read at each sign-in, so a rotated one is always known.
-        if (!JwtSignature.verifies(idToken, fetch(http, get(jwksUrl)))) throw AuthException(ID_TOKEN_REFUSED)
+        if (!JwtSignature.verifies(idToken, throughNetworkTrouble { fetch(http, get(jwksUrl)) })) throw AuthException(ID_TOKEN_REFUSED)
         val c = JwtClaims.claims(idToken) ?: throw AuthException(tr("Couldn't read the sign-in token", "로그인 토큰을 읽을 수 없어요"))
         val aud = c["aud"]
         val audOk = (aud as? JsonPrimitive)?.contentOrNull == clientId || (aud as? JsonArray)?.any { (it as? JsonPrimitive)?.contentOrNull == clientId } == true
@@ -281,6 +291,20 @@ class PlanTokenClient(
             throw AuthException(ID_TOKEN_REFUSED)
         }
         return c
+    }
+
+    /** [call], sent again after each wait of [exchangeRetryMs] while it never gets an answer; an answer is never repeated. */
+    private suspend fun <T> throughNetworkTrouble(call: suspend () -> T): T {
+        for (wait in exchangeRetryMs) {
+            try {
+                return call()
+            } catch (e: AuthException) {
+                if (!e.network) throw e
+            }
+            delay(wait)
+            beforeRetry()
+        }
+        return call()
     }
 
     private suspend fun post(vararg fields: Pair<String, String>): JsonObject {
@@ -305,7 +329,10 @@ class PlanTokenClient(
                 }
             }
         } catch (e: IOException) {
-            throw AuthException(tr("Couldn't reach the sign-in server because of a network error", "네트워크 오류로 로그인 서버에 연결할 수 없어요"))
+            // Its kind only (UnknownHostException, SocketTimeoutException...), never its message: enough to tell a
+            // blocked network from a missing one in a report, and nothing of the request can leak through it.
+            val kind = e.javaClass.simpleName.ifEmpty { "IOException" }
+            throw AuthException(tr("Couldn't reach the sign-in server because of a network error ($kind)", "네트워크 오류로 로그인 서버에 연결할 수 없어요 ($kind)"), network = true)
         }
     }
 
