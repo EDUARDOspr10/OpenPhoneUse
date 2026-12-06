@@ -71,6 +71,8 @@ Ask in plain language, for example *"Get my phone ready for bed: turn on dark mo
 </tr>
 </table>
 
+In a live or saved chat, open the list of steps and tap an action to see what happened. If OpenPhoneUse could not confirm the outcome, the detail says so.
+
 ## What it can do
 
 These requests come from the [benchmark suite](bench/suites/v2.json), shortened here; the originals are in Korean or English. Each one is typed into the app as a new conversation.

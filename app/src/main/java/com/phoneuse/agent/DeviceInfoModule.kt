@@ -48,13 +48,13 @@ internal class DeviceInfoModule(private val battery: BatteryProvider) : ToolModu
         "battery_status" -> {
             val status = battery.read()
             if (status == null) {
-                ToolResult("ERROR: battery status unavailable", null, null, null)
+                ToolResult("ERROR: battery status unavailable", null, null, null, fact = ActionFact.Failed)
             } else {
                 val json = buildJsonObject {
                     put("percent", status.percent)
                     put("charging", status.charging)
                 }
-                ToolResult(json.toString(), null, null, null)
+                ToolResult(json.toString(), null, null, null, fact = ActionFact.Returned)
             }
         }
         else -> ToolResult("ERROR: unknown tool $name", null, null, null)

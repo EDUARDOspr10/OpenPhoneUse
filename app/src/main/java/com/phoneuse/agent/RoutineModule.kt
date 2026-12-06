@@ -85,6 +85,7 @@ internal class RoutineModule(private val access: RoutineAccess?) : ToolModule {
             ),
             null, null, null,
             card = card,
+            fact = ActionFact.Returned,
         )
     }
 
@@ -96,7 +97,7 @@ internal class RoutineModule(private val access: RoutineAccess?) : ToolModule {
 
     private fun JsonObject.number(key: String): Double? = (this[key] as? JsonPrimitive)?.doubleOrNull
 
-    private fun fail(reason: String) = ToolResult("ERROR: $reason", null, null, null)
+    private fun fail(reason: String) = ToolResult("ERROR: $reason", null, null, null, fact = ActionFact.Failed)
 
     companion object {
         private const val MAX_SENTENCE = 300

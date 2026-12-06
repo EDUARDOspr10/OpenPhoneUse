@@ -6,8 +6,8 @@ import kotlinx.serialization.Serializable
 
 enum class MessageRole { USER, ASSISTANT }
 
-/** One action line the agent reported while producing an assistant message. */
-data class StepLog(val text: String)
+/** The app's direct account and the optional observation from the model's next accepted turn. */
+data class StepLog(val text: String, val detail: String? = null, val observation: String? = null)
 
 /** A memory as a reply shows it: its id (to open or undo it) and its text at the time. */
 @Serializable
@@ -43,10 +43,12 @@ data class ReplyExtras(
     val remembered: List<MemoryRef> = emptyList(),
     val forgotten: List<ForgottenMemory> = emptyList(),
     val planUsageLimit: Boolean = false,
+    /** Saved by the consolidated Plan UI. Those builds did not record positions among the actions. */
+    val planRevisions: List<PlanRevision> = emptyList(),
 ) {
     val isEmpty: Boolean
         get() = webSearches <= 0 && sources.isEmpty() && notice.isNullOrBlank() && usedMemories.isEmpty() &&
-            remembered.isEmpty() && forgotten.isEmpty() && !planUsageLimit
+            remembered.isEmpty() && forgotten.isEmpty() && !planUsageLimit && planRevisions.isEmpty()
 
     val usedMemoryIds: List<Long> get() = usedMemories.map { it.id }
 

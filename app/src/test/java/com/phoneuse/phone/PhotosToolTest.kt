@@ -22,6 +22,7 @@ class PhotosToolTest {
     private class Source(var read: Boolean = true, var location: Boolean = true) : PhotoSource {
         override val readPermissions = listOf("android.permission.READ_MEDIA_IMAGES")
         val copied = mutableListOf<Pair<String, List<String>>>()
+        var copyCount: Int? = null
         val thumbs = mutableListOf<Pair<String, Int>>()
         val wallpapers = mutableListOf<String>()
         override fun canRead() = read
@@ -41,7 +42,7 @@ class PhotosToolTest {
         }
         override fun copyToAlbum(name: String, uris: List<String>): Int {
             copied += name to uris
-            return uris.size
+            return copyCount ?: uris.size
         }
         override fun setWallpaper(uri: String): Boolean {
             wallpapers += uri
@@ -173,10 +174,25 @@ class PhotosToolTest {
         assertTrue(tool.album("제주", listOf(uri(1)), confirmed = false).text.startsWith("앨범 미리보기"))
         val made = tool.album(" 제주/노을: 2025 ", listOf(uri(3), uri(1)), confirmed = true)
         assertTrue(made.text, made.text.startsWith("OK") && made.text.contains("Pictures/제주 노을 2025"))
+        assertEquals(PhoneOutcome.photosCopied(2, 2).text, made.outcome?.text)
         assertEquals(listOf("제주 노을 2025" to listOf(uri(3), uri(1))), source.copied)
         assertTrue(tool.album(" .. ", listOf(uri(1)), true) is PhoneReply.Failed)
         assertTrue(tool.album("x", listOf("content://contacts/1"), true) is PhoneReply.Failed)
         assertTrue(tool.album("x", listOf("content://media/external/file/1"), true) is PhoneReply.Failed)
+    }
+
+    @Test
+    fun confirmedPartialAndEmptyAlbumCopiesReportDistinctPhotoCounts() = runBlocking {
+        prior = listOf(PhotosCard("private title", listOf(uri(1), uri(2))))
+        val photos = listOf(uri(1), uri(2), uri(1))
+        source.copyCount = 1
+        val partial = tool.album("private title", photos, confirmed = true)
+        assertTrue(partial is PhoneReply.Ok)
+        assertEquals(PhoneOutcome.photosCopied(1, 2).text, partial.outcome?.text)
+        source.copyCount = 0
+        val none = tool.album("private title", photos, confirmed = true)
+        assertTrue(none is PhoneReply.Failed)
+        assertEquals(PhoneOutcome.photosCopied(0, 2).text, none.outcome?.text)
     }
 
     @Test

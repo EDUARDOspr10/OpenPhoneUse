@@ -45,11 +45,14 @@ class Helper(private val model: ModelClient, private val executor: ToolExecutor)
      * [interrupted] is checked before each step: true (the user sent a new instruction) ends the helper at once,
      * so the main model reads it.
      */
-    suspend fun run(
+    internal suspend fun run(
         task: String,
         doneWhen: String?,
         maxSteps: Int,
-        onAction: suspend (InputItem.FunctionCall, CompressedScreen?) -> Unit,
+        onAction: suspend (InputItem.FunctionCall, CompressedScreen?) -> Int,
+        progress: StepProgress,
+        observations: StepObservations,
+        describePreviousStep: Boolean,
         onUsage: suspend (Usage) -> Unit,
         interrupted: () -> Boolean = { false },
         random: kotlin.random.Random = kotlin.random.Random.Default,
@@ -63,7 +66,10 @@ class Helper(private val model: ModelClient, private val executor: ToolExecutor)
         input += InputItem.UserText(start.output)
         val journal = ScreenJournal()
         start.screen?.let { journal.revisit(0, "start", it) }
-        val tools = executor.specs.filter { it.name in TOOLS }.map(::withoutClaim) + REPORT
+        val offered = if (describePreviousStep) executor.modelSpecs else executor.specs
+        val tools = offered.filter { it.name in TOOLS }.map(::withoutClaim) +
+            if (describePreviousStep) StepObservations.decorate(REPORT) else REPORT
+        val instructions = if (describePreviousStep) INSTRUCTIONS + "\n" + StepObservations.INSTRUCTION else INSTRUCTIONS
         var scrolls = 0
         var lastText: String? = null
         for (step in 1..maxSteps) {
@@ -73,7 +79,7 @@ class Helper(private val model: ModelClient, private val executor: ToolExecutor)
             // Told before its last call, so what it collected is reported instead of lost at the step limit.
             if (step == maxSteps && maxSteps > 1) input += InputItem.UserText(LAST_STEP)
             val turn = try {
-                ModelRetry.call(random = random) { model.next(INSTRUCTIONS, input, tools) }
+                ModelRetry.call(random = random) { model.next(instructions, observations.requestInput(input), tools) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ModelException) {
@@ -81,12 +87,14 @@ class Helper(private val model: ModelClient, private val executor: ToolExecutor)
                 return Result(false, "helper unavailable (${e.message}); do this yourself", current, scrolls, step - 1)
             }
             turn.usage?.let { onUsage(it) }
+            progress.accept(observations, turn.calls.take(1))
             input += turn.reasoning
             turn.text?.let { lastText = it; input += InputItem.AssistantText(it) }
             if (turn.calls.isEmpty()) return Result(true, turn.text ?: "(no report)", current, scrolls, step)
             // One call per turn, as in the main loop: a later call's element numbers were chosen on a screen the
             // first one may have changed. The others go back unrun.
-            val call = turn.calls.first()
+            val original = turn.calls.first()
+            val call = observations.dispatch(original)
             if (call.name == "report") {
                 val args = parse(call.argumentsJson)
                 val ok = (args?.get("ok") as? JsonPrimitive)?.content != "false"
@@ -98,14 +106,15 @@ class Helper(private val model: ModelClient, private val executor: ToolExecutor)
                 input += it
                 input += InputItem.FunctionOutput(it.callId, ONE_CALL)
             }
-            input += call
+            input += original
             if (call.name !in TOOLS) {
                 input += InputItem.FunctionOutput(call.callId, "ERROR: not available to the helper; use report")
                 sendBackUnrun()
                 continue
             }
-            onAction(call, current)
-            val result = executor.execute(call, current, fromHelper = true)
+            val id = onAction(call, current)
+            val result = executor.execute(call, current, fromHelper = true, onFact = { progress.recordFact(id, it) })
+            progress.complete(id, call.name, result, observations, imageSent = false)
             var out = result.output
             result.screen?.let { screen ->
                 // Only the newest screen stays in full, as in the main loop; a revisit says so.

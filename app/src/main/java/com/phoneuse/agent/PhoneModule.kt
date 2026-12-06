@@ -19,6 +19,7 @@ import com.phoneuse.phone.LocationTool
 import com.phoneuse.phone.MapsIntents
 import com.phoneuse.phone.Near
 import com.phoneuse.phone.PhoneReply
+import com.phoneuse.phone.PhoneOutcome
 import com.phoneuse.phone.PhotoQuery
 import com.phoneuse.phone.PhotosTool
 import com.phoneuse.phone.PlaceSearch
@@ -116,13 +117,12 @@ internal class PhoneModule(
                 "find_contact" -> reply(io { a.contacts!!.find(args.str("name") ?: throw IllegalArgumentException("name required")) })
                 "call" -> {
                     val to = args.requireStr("to")
-                    reply(
-                        io {
-                            a.calls!!.call(to) { who, summary ->
-                                userAskedCall(listOfNotNull(who.name, who.asked), who.number) || asks!!.confirm(RiskCategory.SEND, summary)
-                            }
-                        },
-                    )
+                    val result = a.calls!!.call(
+                        to, onRequested = { context.recordFact(ActionFact.Native(PhoneOutcome.callRequested)) },
+                    ) { who, summary ->
+                        userAskedCall(listOfNotNull(who.name, who.asked), who.number) || asks!!.confirm(RiskCategory.SEND, summary)
+                    }
+                    reply(result)
                 }
                 "calendar_list" -> reply(io { a.calendar!!.list(args.requireStr("from"), args.requireStr("to")) })
                 "calendar_add" -> {
@@ -136,7 +136,10 @@ internal class PhoneModule(
                     val hour = args.int("hour") ?: throw IllegalArgumentException("hour required")
                     val minute = args.int("minute") ?: throw IllegalArgumentException("minute required")
                     val days = days(args)
-                    reply(a.alarms!!.set(hour, minute, args.str("label").orEmpty(), days) { userAskedAlarm() || gate!!.confirm(RiskCategory.CHANGE, it) })
+                    val result = a.alarms!!.set(hour, minute, args.str("label").orEmpty(), days,
+                        onRequested = { context.recordFact(ActionFact.Native(PhoneOutcome.alarmRequested)) },
+                    ) { userAskedAlarm() || gate!!.confirm(RiskCategory.CHANGE, it) }
+                    reply(result)
                 }
                 "set_timer" -> {
                     val seconds = args.int("seconds") ?: throw IllegalArgumentException("seconds required")
@@ -206,7 +209,7 @@ internal class PhoneModule(
             ok(reply.text)
         }
         LocationReply.PermissionNeeded -> permissionNeeded(reply.text, tr("Location", "위치"), LocationTool.PERMISSIONS)
-        is LocationReply.Failed -> ok(reply.text)
+        is LocationReply.Failed -> ToolResult(reply.text, null, null, null, fact = ActionFact.Failed)
     }
 
     private suspend fun geocode(places: PlaceSearch, args: JsonObject): ToolResult {
@@ -249,7 +252,7 @@ internal class PhoneModule(
         if ((tainted() || historyTainted) &&
             gate?.confirm(RiskCategory.CHANGE, tr("Schedule reminder: ${ReminderTime.describe(at, now)} \"${text.take(MAX_TEXT)}\"", "알림 예약: ${ReminderTime.describe(at, now)} \"${text.take(MAX_TEXT)}\"")) == false
         ) {
-            return ToolResult("CANCELLED by user", null, null, null)
+            return ToolResult("CANCELLED by user", null, null, null, fact = ActionFact.Declined)
         }
         val exact = scheduler.oneShot(at.toInstant(), text.take(MAX_TEXT))
         val late = if (exact) "" else " 정확한 시각 알림이 허용되지 않아 몇 분 늦게 울릴 수 있어요. 사용자에게 그렇게 알려 주세요."
@@ -260,9 +263,9 @@ internal class PhoneModule(
 
     /** A data tool's answer as a tool result; a missing permission brings the [권한 허용] card. */
     private fun reply(r: PhoneReply): ToolResult = when (r) {
-        is PhoneReply.Ok -> ToolResult(r.text, null, null, null, card = r.card)
+        is PhoneReply.Ok -> ToolResult(r.text, null, null, null, card = r.card, fact = r.actionFact())
         is PhoneReply.PermissionNeeded -> permissionNeeded(r.text, r.label, r.permissions)
-        is PhoneReply.Failed, PhoneReply.Cancelled -> ToolResult(r.text, null, null, null)
+        is PhoneReply.Failed, PhoneReply.Cancelled -> ToolResult(r.text, null, null, null, fact = r.actionFact())
     }
 
     /** Labels whose permission card this run already showed; a second call does not add another. */
@@ -272,11 +275,12 @@ internal class PhoneModule(
         PermissionNote.text(head),
         null, null, null,
         card = if (asked.add(label)) PermissionCard(label, permissions, settings) else null,
+        fact = ActionFact.Permission,
     )
 
-    private fun ok(output: String) = ToolResult(output, null, null, null)
+    private fun ok(output: String) = ToolResult(output, null, null, null, fact = ActionFact.Returned)
 
-    private fun fail(reason: String) = ToolResult("ERROR: $reason", null, null, null)
+    private fun fail(reason: String) = ToolResult("ERROR: $reason", null, null, null, fact = ActionFact.Failed)
 
     companion object {
         private const val ROUTE = "open_route"

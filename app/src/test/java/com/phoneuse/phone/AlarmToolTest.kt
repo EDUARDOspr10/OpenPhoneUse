@@ -69,6 +69,8 @@ class AlarmToolTest {
         source.registers = false
         val r = tool.set(6, 15, "기상") { true }
         assertTrue(r.text, r is PhoneReply.Ok && r.text.startsWith("확인 못 함") && r.text.contains("다시 맞추지 말고"))
+        assertEquals(PhoneOutcome.alarmRequested.text, r.outcome?.text)
+        assertEquals(true, r.outcome?.unverified)
         assertTrue(waits > 1)
         assertEquals(1, source.set.size)
     }
@@ -125,6 +127,7 @@ class AlarmToolTest {
         assertEquals(listOf(AlarmTool.timerSummary(180, "라면")), asked)
         assertEquals(listOf(180 to "라면"), source.timers)
         assertEquals("OK: 3분 타이머를 시작했어요 (라면)", r.text)
+        assertEquals(true, r.outcome?.unverified)
 
         assertEquals(PhoneReply.Cancelled, tool.timer(60, "") { false })
         assertEquals(1, source.timers.size)
@@ -136,6 +139,7 @@ class AlarmToolTest {
         source.front = false
         val r = tool.timer(60, "") { true }
         assertTrue(r.text, r is PhoneReply.Ok && r.text.startsWith("요청함: 시계 앱에 1분 타이머를") && "다시 시작하지 말고" in r.text)
+        assertEquals(PhoneOutcome.timerRequested.text, r.outcome?.text)
         assertEquals(listOf(60 to ""), source.timers)
     }
 

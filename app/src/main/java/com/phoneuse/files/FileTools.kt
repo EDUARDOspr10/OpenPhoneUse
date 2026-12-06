@@ -124,7 +124,12 @@ class FileTools(
      * Folders, links and hidden files stay. A taken name gets a " (2)", so nothing is overwritten, and a file that
      * fails does not stop the others.
      */
-    fun moveMatching(fromDir: String, patterns: List<String>, toDir: String): String {
+    fun moveMatching(fromDir: String, patterns: List<String>, toDir: String): String =
+        moveMatchingResult(fromDir, patterns, toDir).output
+
+    internal data class MoveResult(val output: String, val moved: Int, val matched: Int)
+
+    internal fun moveMatchingResult(fromDir: String, patterns: List<String>, toDir: String): MoveResult {
         if (patterns.isEmpty() || patterns.any { it.isBlank() }) throw FileToolException("patterns must not be empty")
         val from = resolve(fromDir)
         if (!from.isDirectory) throw FileToolException("not a directory: $fromDir")
@@ -137,7 +142,7 @@ class FileTools(
         val matched = safeChildren(from)
             .filter { f -> f.isFile && !isLink(f) && !f.name.startsWith(".") && matchers.any { it(f.name) } }
             .sortedBy { it.name.lowercase() }
-        if (matched.isEmpty()) return "moved 0: nothing matched in ${displayDir(from)}"
+        if (matched.isEmpty()) return MoveResult("moved 0: nothing matched in ${displayDir(from)}", 0, 0)
         if (!to.isDirectory && !to.mkdirs()) throw FileToolException("could not create: $toDir")
         var renamed = 0
         val failed = ArrayList<String>()
@@ -150,11 +155,12 @@ class FileTools(
                 failed += "${src.name}: ${e.message}"
             }
         }
-        val lines = mutableListOf("moved ${matched.size - failed.size} of ${matched.size} to ${displayDir(to)}")
+        val moved = matched.size - failed.size
+        val lines = mutableListOf("moved $moved of ${matched.size} to ${displayDir(to)}")
         if (renamed > 0) lines += "kept both under a new name: $renamed"
         lines += failed.take(MAX_FAILED_SHOWN).map { "failed: $it" }
         if (failed.size > MAX_FAILED_SHOWN) lines += "… ${failed.size - MAX_FAILED_SHOWN} more failed"
-        return lines.joinToString("\n")
+        return MoveResult(lines.joinToString("\n"), moved, matched.size)
     }
 
     fun copy(from: String, to: String): String {
@@ -184,7 +190,9 @@ class FileTools(
         return "renamed ${display(src)} -> ${display(dest)}"
     }
 
-    fun trash(paths: List<String>): String {
+    fun trash(paths: List<String>): String = trash(paths) { _, _ -> }
+
+    internal fun trash(paths: List<String>, onMoved: (Int, Int) -> Unit): String {
         if (paths.isEmpty()) throw FileToolException("no paths given")
         val all = paths.map { p ->
             val f = existingEntry(p)
@@ -195,11 +203,12 @@ class FileTools(
         val sources = all.filter { f -> all.none { o -> o != f && f.path.startsWith(o.path + File.separator) } }
         val stampDir = File(trashDir, stampFormat.format(Instant.ofEpochMilli(now()).atZone(zone)))
         if (!stampDir.isDirectory && !stampDir.mkdirs()) throw FileToolException("could not create trash folder")
-        return sources.joinToString("\n") { src ->
+        return sources.mapIndexed { index, src ->
             val dest = uniqueIn(stampDir, src.name)
             moveFile(src, dest)
+            onMoved(index + 1, sources.size)
             "${display(src)} -> ${display(dest)}"
-        }
+        }.joinToString("\n")
     }
 
     // --- helpers ---

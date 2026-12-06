@@ -1,5 +1,8 @@
 package com.phoneuse.agent
 
+import com.phoneuse.chat.PlanItem
+import com.phoneuse.chat.PlanRevision
+import com.phoneuse.chat.PlanStatus
 import com.phoneuse.model.ToolSpec
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -25,7 +28,7 @@ internal class PlanModule : ToolModule {
                     "steps" to arr(
                         obj(
                             "text" to str("The step, short (what to do or check)."),
-                            "status" to enumProp("Where the step stands.", STATUSES),
+                            "status" to enumProp("Where the step stands.", PlanStatus.entries.map { it.wire }),
                             required = listOf("text", "status"),
                         ),
                     ),
@@ -38,26 +41,23 @@ internal class PlanModule : ToolModule {
     override val userText: Set<String> = setOf(NAME)
 
     override suspend fun run(name: String, args: JsonObject, context: ToolContext): ToolResult {
-        val steps = (args["steps"] as? JsonArray)?.mapNotNull { it as? JsonObject }
-        if (steps.isNullOrEmpty()) return ToolResult("ERROR: steps required", null, null, null)
-        val lines = steps.map { step ->
-            val text = (step["text"] as? JsonPrimitive)?.content?.trim().orEmpty()
-            val status = (step["status"] as? JsonPrimitive)?.content?.takeIf { it in STATUSES } ?: "pending"
-            "${MARKS.getValue(status)} $text"
-        }
-        val done = steps.count { (it["status"] as? JsonPrimitive)?.content == "done" }
-        return ToolResult("OK: plan updated ($done/${steps.size} done)\n" + lines.joinToString("\n"), null, null, null)
+        val steps = items(args)
+        if (steps.isEmpty()) return ToolResult("ERROR: steps required", null, null, null, fact = ActionFact.Failed)
+        val done = steps.count { it.status == PlanStatus.DONE }
+        val lines = steps.joinToString("\n") { "${it.status.mark} ${it.text}" }
+        val revision = PlanRevision(steps.map { it.copy(text = it.text.lineSequence().joinToString(" ", transform = String::trim).trim()) })
+        return ToolResult("OK: plan updated ($done/${steps.size} done)\n$lines", null, null, null,
+            plan = revision)
     }
 
     companion object {
         const val NAME = "update_plan"
-        val STATUSES = listOf("pending", "in_progress", "done")
-        private val MARKS = mapOf("pending" to "[ ]", "in_progress" to "[>]", "done" to "[x]")
 
-        /** The step in progress, for the progress line; null when none is. */
-        fun current(args: JsonObject?): String? = (args?.get("steps") as? JsonArray)
-            ?.mapNotNull { it as? JsonObject }
-            ?.firstOrNull { (it["status"] as? JsonPrimitive)?.content == "in_progress" }
-            ?.let { (it["text"] as? JsonPrimitive)?.content?.takeIf(String::isNotBlank) }
+        private fun items(args: JsonObject): List<PlanItem> = (args["steps"] as? JsonArray)?.mapNotNull { entry ->
+            val step = entry as? JsonObject ?: return@mapNotNull null
+            val text = (step["text"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim().orEmpty()
+            val status = (step["status"] as? JsonPrimitive)?.content
+            PlanItem(text, PlanStatus.entries.firstOrNull { it.wire == status } ?: PlanStatus.PENDING)
+        }.orEmpty()
     }
 }

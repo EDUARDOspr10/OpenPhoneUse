@@ -54,7 +54,7 @@ class HistoryBuilderTest {
 
     @Test fun assistantCardsAreSummarizedAfterSteps() {
         val card = com.phoneuse.cards.EventCard("치과", "2026-11-10T15:00", "2026-11-10T16:00", reminderMin = 30)
-        val m = ChatMessage(nextId++, 1L, MessageRole.ASSISTANT, "넣을게요", listOf(StepLog("a")), 0L, listOf(card))
+        val m = ChatMessage(nextId++, 1L, MessageRole.ASSISTANT, "넣을게요", listOf(StepLog("a", "detail")), 0L, listOf(card))
         val text = (HistoryBuilder.build(listOf(m)).single() as InputItem.AssistantText).text
         assertEquals(
             "넣을게요\n(수행한 단계: a)\n(보여준 카드: 일정 '치과' 2026-11-10T15:00–2026-11-10T16:00, 30분 전 알림)",

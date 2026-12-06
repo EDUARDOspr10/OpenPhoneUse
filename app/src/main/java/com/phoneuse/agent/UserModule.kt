@@ -21,7 +21,7 @@ internal class UserModule(private val gate: UserGate) : ToolModule {
             // The schema asks for 2-4 buttons; fewer still shows the card (the user can type or speak).
             if (options.size < 2) LOG.warning("ask_user with ${options.size} option(s)")
             val answer = gate.ask(args.requireStr("question"), options)
-            ToolResult("User answered: $answer", null, null, null)
+            ToolResult("User answered: $answer", null, null, null, fact = ActionFact.Returned)
         }
         "hand_to_user" -> {
             gate.handToUser(args.requireStr("reason"))

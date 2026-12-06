@@ -29,6 +29,12 @@ class AgentEventReducerTest {
         assertEquals(start, reduce(start, AgentEvent.Usage(1, 2, 3, 4)))
     }
 
+    @Test fun chatDetailsDoNotAddOverlayLines() {
+        val acting = reduce(start, AgentEvent.Acting("탭", 1))
+        assertEquals(acting, reduce(acting, AgentEvent.StepDetail(1, "결과", null)))
+        assertEquals(acting, reduce(acting, AgentEvent.StepObserved(1, "화면이 바뀌었어요.")))
+    }
+
     @Test fun finishedAndFailedGoIdleWithLine() {
         val f = reduce(start, AgentEvent.Finished("끝"))
         assertEquals(AgentPhase.IDLE, f.phase)

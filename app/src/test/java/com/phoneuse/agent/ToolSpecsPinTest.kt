@@ -80,17 +80,17 @@ class ToolSpecsPinTest {
     }
 
     @Test fun fullToolListIsPinned() {
-        val specs = full().specs
+        val specs = full().modelSpecs
         assertEquals(FULL_NAMES, specs.map { it.name })
         assertEquals(FULL_HASH, hash(specs))
     }
 
     @Test fun noToolTellsTheModelToWriteKorean() {
-        for (s in full().specs) assertFalse(s.name, "${s.description}${s.parameters}".contains("in Korean"))
+        for (s in full().modelSpecs) assertFalse(s.name, "${s.description}${s.parameters}".contains("in Korean"))
     }
 
     @Test fun bareToolListIsPinned() {
-        val specs = ToolExecutor(device(), FakeUserGate()).specs
+        val specs = ToolExecutor(device(), FakeUserGate()).modelSpecs
         assertEquals(BARE_NAMES, specs.map { it.name })
         assertEquals(BARE_HASH, hash(specs))
     }
@@ -116,7 +116,7 @@ class ToolSpecsPinTest {
             "flashlight", "set_volume", "media_control", "device_status", "recent_calls", "add_contact",
             "mcp__notion__search",
         )
-        const val BARE_HASH = "fb0622c7fc37c0ae14fe1c126ca8c622bd1c70c6f47f642f9a7414819c46322d"
-        const val FULL_HASH = "72215cea19dc914720c95eb6c01603ce2e79453ac5a1883908b47c723bef70d4"
+        const val BARE_HASH = "48777b24eedcf998b407a34efb930f521aa2a62400b46d57423359da7adf1f78"
+        const val FULL_HASH = "033024873a59ac29c76fe3d0414526610c7765a970c97598b60c5df144cf44b7"
     }
 }

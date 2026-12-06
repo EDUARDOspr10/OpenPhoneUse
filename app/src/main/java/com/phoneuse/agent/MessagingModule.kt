@@ -69,12 +69,15 @@ internal class MessagingModule(
                 PermissionNote.text(reply.text),
                 null, null, null,
                 card = if (asked.add(reply.label)) PermissionCard(reply.label, reply.permissions, reply.settings) else null,
+                fact = ActionFact.Permission,
             )
-            else -> ToolResult(reply.text, null, null, null)
+            is MessagingReply.Ok -> ToolResult(reply.text, null, null, null, fact = ActionFact.Returned)
+            is MessagingReply.Failed -> ToolResult(reply.text, null, null, null, fact = ActionFact.Failed)
+            MessagingReply.Cancelled -> ToolResult(reply.text, null, null, null, fact = ActionFact.Declined)
         }
     }
 
-    private fun fail(reason: String) = ToolResult("ERROR: $reason", null, null, null)
+    private fun fail(reason: String) = ToolResult("ERROR: $reason", null, null, null, fact = ActionFact.Failed)
 
     companion object {
         const val DEFAULT_HOURS = 24

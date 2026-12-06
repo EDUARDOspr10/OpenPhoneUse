@@ -46,11 +46,13 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import com.phoneuse.app.AppGraph
 import com.phoneuse.app.ReadAloud
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,6 +70,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import com.phoneuse.cards.CardAction
 import com.phoneuse.cards.ResultsCard
 import com.phoneuse.cards.SourceLink
@@ -89,6 +92,19 @@ import com.phoneuse.ui.theme.MonoStyle
 import com.phoneuse.ui.theme.PuButton
 import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.pu
+
+internal data class MessageRow(val key: String, val message: ChatMessage?)
+
+/** The live reply and the answer that replaces it share the request's key, including after recreation. */
+internal fun messageRows(messages: List<ChatMessage>, live: Boolean): List<MessageRow> = buildList {
+    var requestId: Long? = null
+    for (message in messages) {
+        val key = if (message.role == MessageRole.ASSISTANT && requestId != null) "reply-$requestId" else "message-${message.id}"
+        add(MessageRow(key, message))
+        requestId = message.id.takeIf { message.role == MessageRole.USER }
+    }
+    if (live && requestId != null) add(MessageRow("reply-$requestId", null))
+}.asReversed()
 
 /**
  * The conversation, newest at the bottom. Uses a reversed layout so the newest content stays anchored
@@ -116,6 +132,7 @@ fun MessageList(
     val onCardAction = rememberCardActionRunner(onCardPrompt)
     // Prompt buttons work only on the newest card of their kind (CardStaleness).
     val superseded = remember(messages) { com.phoneuse.cards.CardStaleness.superseded(messages) }
+    val rows = remember(messages, live) { messageRows(messages, live) }
     LazyColumn(
         modifier = modifier,
         state = state,
@@ -123,13 +140,27 @@ fun MessageList(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.Bottom),
     ) {
-        if (live) {
-            item(key = "live") { LiveAnswer(streaming, liveSteps, liveSearches) }
-        }
-        items(messages.asReversed(), key = { it.id }) { m ->
-            when (m.role) {
-                MessageRole.USER -> UserMessage(m)
-                MessageRole.ASSISTANT -> AssistantMessage(m, onCardAction, memoryIds, onForgetMemory, onOpenMemory, memoryTexts, onRestoreMemory, paneCardKey, superseded)
+        items(rows, key = { it.key }) { row ->
+            val m = row.message
+            if (m?.role == MessageRole.USER) {
+                UserMessage(m)
+            } else {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val steps = m?.steps ?: liveSteps
+                    // The runner may clear its live rows before the database publishes the saved reply.
+                    val panelState = rememberSaveableStateHolder()
+                    if (steps.isNotEmpty()) panelState.SaveableStateProvider("steps") { StepsPanel(steps, live = m == null) }
+                    // These older replies stored revisions separately and have no action positions to restore.
+                    val unplaced = m?.extras?.planRevisions.orEmpty()
+                    if (unplaced.isNotEmpty()) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Text(tr("Saved plan updates · timing unavailable", "저장된 계획 업데이트 · 시점 정보 없음"), fontSize = 13.5.sp, color = pu.textSub)
+                            StepLines(unplaced.map { it.asStep() })
+                        }
+                    }
+                    if (m == null) LiveAnswer(streaming, liveSearches)
+                    else AssistantMessage(m, onCardAction, memoryIds, onForgetMemory, onOpenMemory, memoryTexts, onRestoreMemory, paneCardKey, superseded)
+                }
             }
         }
     }
@@ -255,37 +286,34 @@ private fun AssistantMessage(
             onCardAction(action)
         }
     }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (m.steps.isNotEmpty()) StepsPanel(m.steps)
-        if (m.extras.webSearches > 0) SearchLine(m.extras.webSearches)
-        // Board ChatMemory: the memories this answer drew on, then what it saved, both above the answer.
-        if (m.extras.usedMemories.isNotEmpty()) UsedMemoryChips(m.extras.usedMemories, onOpenMemory)
-        for (r in m.extras.remembered) RememberedLine(r, kept = memoryIds?.contains(r.id) ?: true, onUndo = { onForgetMemory(r.id) })
-        for (f in m.extras.forgotten) {
-            ForgottenLine(f, restored = memoryTexts?.contains(f.text) ?: false, onRestore = { onRestoreMemory(f) })
-        }
-        if (m.text.isNotBlank()) AnswerText(m.text)
-        // The ChatGPT plan's usage limit: the one thing to do next is in its usage settings.
-        if (m.extras.planUsageLimit) {
-            PuButton(
-                tr("Manage usage", "사용량 관리"),
-                { onCardAction(CardAction.OpenUrl(com.phoneuse.auth.PlanConfig.MANAGE_USAGE_URL)) },
-                height = 40.dp,
-                radius = 12.dp,
-                fontSize = 14,
-            )
-        }
-        // Result cards from show_card, in the order the agent produced them.
-        // Keyed by message and position, so a card keeps its selection when it moves to or from the result pane.
-        m.cards.forEachIndexed { i, card ->
-            val key = PaneCard.keyOf(m.id, i)
-            val action = if (com.phoneuse.cards.CardStaleness.promptsAllowed(superseded, m.id, i)) onCardAction else olderCardAction
-            if (key != paneCardKey) ResultCard(card, action, Modifier.padding(top = 4.dp), stateKey = key)
-        }
-        // A results card lists the sources itself (board Search); otherwise they go under the answer.
-        if (m.sources.isNotEmpty() && m.cards.none { it is ResultsCard }) SourcesLine(m.sources, onCardAction)
-        m.extras.notice?.takeIf { it.isNotBlank() }?.let { NoticeLine(it) }
+    if (m.extras.webSearches > 0) SearchLine(m.extras.webSearches)
+    // Board ChatMemory: the memories this answer drew on, then what it saved, both above the answer.
+    if (m.extras.usedMemories.isNotEmpty()) UsedMemoryChips(m.extras.usedMemories, onOpenMemory)
+    for (r in m.extras.remembered) RememberedLine(r, kept = memoryIds?.contains(r.id) ?: true, onUndo = { onForgetMemory(r.id) })
+    for (f in m.extras.forgotten) {
+        ForgottenLine(f, restored = memoryTexts?.contains(f.text) ?: false, onRestore = { onRestoreMemory(f) })
     }
+    if (m.text.isNotBlank()) AnswerText(m.text)
+    // The ChatGPT plan's usage limit: the one thing to do next is in its usage settings.
+    if (m.extras.planUsageLimit) {
+        PuButton(
+            tr("Manage usage", "사용량 관리"),
+            { onCardAction(CardAction.OpenUrl(com.phoneuse.auth.PlanConfig.MANAGE_USAGE_URL)) },
+            height = 40.dp,
+            radius = 12.dp,
+            fontSize = 14,
+        )
+    }
+    // Result cards from show_card, in the order the agent produced them.
+    // Keyed by message and position, so a card keeps its selection when it moves to or from the result pane.
+    m.cards.forEachIndexed { i, card ->
+        val key = PaneCard.keyOf(m.id, i)
+        val action = if (com.phoneuse.cards.CardStaleness.promptsAllowed(superseded, m.id, i)) onCardAction else olderCardAction
+        if (key != paneCardKey) ResultCard(card, action, Modifier.padding(top = 4.dp), stateKey = key)
+    }
+    // A results card lists the sources itself (board Search); otherwise they go under the answer.
+    if (m.sources.isNotEmpty() && m.cards.none { it is ResultsCard }) SourcesLine(m.sources, onCardAction)
+    m.extras.notice?.takeIf { it.isNotBlank() }?.let { NoticeLine(it) }
 }
 
 /** "기억 사용 [chip] [chip]": purple chips for the memories the prompt matched; a tap opens the memory screen. */
@@ -451,15 +479,15 @@ private fun NoticeLine(text: String) {
 
 /** "작업 n단계" — collapsed by default; expands to the step lines. */
 @Composable
-private fun StepsPanel(steps: List<StepLog>) {
+private fun StepsPanel(steps: List<StepLog>, live: Boolean) {
     var open by rememberSaveable { mutableStateOf(false) }
     val shape = RoundedCornerShape(14.dp)
     Column(
         Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(pu.surface)
-            .border(1.dp, pu.line, shape),
+            .background(if (live) pu.liveBg else pu.surface)
+            .border(1.dp, if (live) pu.liveBorder else pu.line, shape),
     ) {
         Row(
             Modifier
@@ -469,18 +497,28 @@ private fun StepsPanel(steps: List<StepLog>) {
                 .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(PuIcons.Check, null, tint = pu.success, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(8.dp))
+            if (live) AgentDot() else Icon(PuIcons.Check, null, tint = pu.success, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(if (live) 10.dp else 8.dp))
+            val count = tr("${steps.size} step${if (steps.size == 1) "" else "s"}", if (live) "${steps.size}단계" else "작업 ${steps.size}단계")
             Text(
-                if (open) tr("${steps.size} step${if (steps.size == 1) "" else "s"}", "작업 ${steps.size}단계") else tr("${steps.size} step${if (steps.size == 1) "" else "s"} · ${steps.last().text}", "작업 ${steps.size}단계 · ${steps.last().text}"),
+                when {
+                    live -> tr("Working · ${steps.last().text}", "작업 중 · ${steps.last().text}")
+                    open -> count
+                    else -> "$count · ${steps.last().text}"
+                },
                 modifier = Modifier.weight(1f),
                 fontSize = 13.5.sp,
                 fontWeight = FontWeight.Medium,
-                color = pu.text,
+                color = if (live) pu.liveText else pu.text,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Icon(if (open) PuIcons.ChevronUp else PuIcons.ChevronDown, null, tint = pu.textSub, modifier = Modifier.size(16.dp))
+            if (live) {
+                Spacer(Modifier.width(8.dp))
+                Text(count, style = MonoStyle, fontSize = 12.5.sp, color = pu.liveText.copy(alpha = 0.8f))
+            } else {
+                Icon(if (open) PuIcons.ChevronUp else PuIcons.ChevronDown, null, tint = pu.textSub, modifier = Modifier.size(16.dp))
+            }
         }
         AnimatedVisibility(open, enter = expandVertically(), exit = shrinkVertically()) {
             StepLines(steps, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp))
@@ -493,63 +531,49 @@ private fun StepLines(steps: List<StepLog>, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth()) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(pu.lineSoft))
         Spacer(Modifier.height(6.dp))
-        for (s in steps) {
-            Row(Modifier.padding(vertical = 5.dp), verticalAlignment = Alignment.Top) {
-                Icon(PuIcons.Step, null, tint = pu.textSub, modifier = Modifier.padding(top = 3.dp).size(14.dp))
-                Spacer(Modifier.width(10.dp))
-                Text(s.text, fontSize = 13.5.sp, lineHeight = 19.sp, color = pu.text2)
-            }
+        // Rows are appended in order and updated in place; equal summaries may be different actions.
+        for ((index, step) in steps.withIndex()) {
+            key(index) { StepLine(step) }
         }
     }
 }
 
-/** The in-progress answer: the blue "작업 중" row (once there are steps), streamed text, then "생각 중…". */
 @Composable
-private fun LiveAnswer(streaming: String, steps: List<StepLog>, searches: Int) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (steps.isNotEmpty()) LiveStepsRow(steps)
-        if (searches > 0) SearchLine(searches)
-        if (streaming.isNotBlank()) MarkdownText(Markdown.withoutOpenLink(streaming), Modifier.fillMaxWidth(), color = pu.text2)
-        ThinkingDots()
-    }
-}
-
-@Composable
-private fun LiveStepsRow(steps: List<StepLog>) {
-    var open by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(14.dp)
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(pu.liveBg)
-            .border(1.dp, pu.liveBorder, shape),
-    ) {
+private fun StepLine(step: StepLog) {
+    val detail = step.detail
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val toggle = if (detail == null) Modifier else Modifier
+        .heightIn(min = 48.dp)
+        .clickable(
+            role = Role.Button,
+            onClickLabel = if (expanded) tr("Collapse step details", "단계 상세 내용 접기") else tr("Expand step details", "단계 상세 내용 펼치기"),
+        ) { expanded = !expanded }
+        .semantics { stateDescription = if (expanded) tr("Expanded", "펼쳐짐") else tr("Collapsed", "접힘") }
+    Column {
         Row(
-            Modifier
-                .fillMaxWidth()
-                .height(40.dp)
-                .clickable(onClickLabel = if (open) tr("Collapse steps", "단계 접기") else tr("Expand steps", "단계 펼치기")) { open = !open }
-                .padding(horizontal = 14.dp),
+            Modifier.fillMaxWidth().then(toggle).padding(vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AgentDot()
+            Icon(PuIcons.Step, null, tint = pu.textSub, modifier = Modifier.size(14.dp))
             Spacer(Modifier.width(10.dp))
-            Text(
-                tr("Working · ${steps.last().text}", "작업 중 · ${steps.last().text}"),
-                modifier = Modifier.weight(1f),
-                fontSize = 13.5.sp,
-                color = pu.liveText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(tr("${steps.size} step${if (steps.size == 1) "" else "s"}", "${steps.size}단계"), style = MonoStyle, fontSize = 12.5.sp, color = pu.liveText.copy(alpha = 0.8f))
+            Text(step.text, Modifier.weight(1f), fontSize = 13.5.sp, lineHeight = 19.sp, color = pu.text2)
+            if (detail != null) {
+                Icon(if (expanded) PuIcons.ChevronUp else PuIcons.ChevronDown, null, tint = pu.textSub, modifier = Modifier.size(16.dp))
+            }
         }
-        AnimatedVisibility(open, enter = expandVertically(), exit = shrinkVertically()) {
-            StepLines(steps, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp))
+        if (expanded && detail != null) {
+            val description = step.observation?.let { "$detail $it" } ?: detail
+            Text(description, Modifier.padding(start = 24.dp, bottom = 8.dp), fontSize = 13.5.sp, lineHeight = 19.sp, color = pu.text2)
         }
     }
+}
+
+/** Streamed content below the live step panel. */
+@Composable
+private fun LiveAnswer(streaming: String, searches: Int) {
+    if (searches > 0) SearchLine(searches)
+    if (streaming.isNotBlank()) MarkdownText(Markdown.withoutOpenLink(streaming), Modifier.fillMaxWidth(), color = pu.text2)
+    ThinkingDots()
 }
 
 /** The blue agent dot with its soft halo. */

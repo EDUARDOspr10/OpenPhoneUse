@@ -1,11 +1,17 @@
 package com.phoneuse.agent
 
+import com.phoneuse.app.RunSteps
+import com.phoneuse.chat.StepLog
+import com.phoneuse.chat.StepsCodec
+import com.phoneuse.i18n.Lang
 import com.phoneuse.model.InputItem
 import com.phoneuse.model.ModelClient
 import com.phoneuse.model.ModelException
 import com.phoneuse.model.ModelTurn
 import com.phoneuse.model.ToolSpec
 import com.phoneuse.model.Usage
+import com.phoneuse.phone.ControlsTool
+import com.phoneuse.phone.FakeControls
 import com.phoneuse.risk.RiskCategory
 import com.phoneuse.screen.Bounds
 import com.phoneuse.screen.ScreenSnapshot
@@ -20,6 +26,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -33,6 +40,7 @@ private class FakeModelClient(
 ) : ModelClient {
     private val queue = ArrayDeque(script)
     val inputs = mutableListOf<List<InputItem>>()
+    val prompts = mutableListOf<String>()
     val toolNames = mutableListOf<List<String>>()
     val specs = mutableListOf<List<ToolSpec>>()
     val calls get() = inputs.size
@@ -44,6 +52,7 @@ private class FakeModelClient(
         onTextDelta: (String) -> Unit,
     ): ModelTurn {
         inputs += input.toList()
+        prompts += instructions
         toolNames += tools.map { it.name }
         specs += tools.toList()
         onCall(inputs.size)
@@ -105,7 +114,7 @@ class AgentLoopTest {
         assertEquals(AgentEvent.Finished("완료"), events.last())
         // Each tap's step is sent, cancelled when the screen differs, then sent again with the new screen.
         assertEquals(5, model.calls)
-        val retried = model.inputs[2].last() as InputItem.UserText
+        val retried = model.inputs[2].filterIsInstance<InputItem.UserText>().last()
         assertTrue(retried.text, retried.text.startsWith("# Screen changed while you were deciding"))
     }
 
@@ -121,6 +130,45 @@ class AgentLoopTest {
         assertTrue(outputs.getValue(plan.callId).startsWith("OK: plan updated"))
         assertTrue(outputs.getValue(first.callId).startsWith("OK"))
         assertTrue(outputs.getValue(second.callId).startsWith("NOT RUN: one phone action per turn"))
+    }
+
+    @Test fun eachSuccessfulPlanUpdateStaysAtItsOwnPositionInLiveAndSavedSteps() = runTest {
+        val previousLanguage = Lang.korean
+        Lang.korean = false
+        try {
+            fun plan(first: String, second: String) = call("update_plan",
+                """{"steps":[{"text":"Adjust volume","status":"$first"},{"text":"Open Spotify","status":"$second"}]}""")
+            val model = FakeModelClient(listOf(
+                turn(plan("in_progress", "pending"), call("set_volume", """{"percent":50}""")),
+                turn(plan("done", "in_progress"), plan("done", "in_progress"), call("update_plan", """{"steps":[]}"""), call("finish", """{"summary":"Done"}""")),
+            ))
+            val phone = PhoneAccess(null, null, null, controls = ControlsTool(FakeControls()))
+            val executor = ToolExecutor(FakeDeviceController(listOf(snap)), FakeUserGate(), phone = phone)
+            val live = mutableListOf<List<StepLog>>()
+            val rows = RunSteps { live += it }
+            AgentLoop(model, executor, SteeringQueue()).run(emptyList(), "Adjust volume and open Spotify", false).collect { event ->
+                when (event) {
+                    is AgentEvent.Acting -> rows.append(event.description, event.stepId)
+                    is AgentEvent.PlanUpdated -> rows.append(event.plan.asStep())
+                    is AgentEvent.StepDetail -> rows.result(event.stepId, event.direct, event.uncertain)
+                    is AgentEvent.Failed -> error(event.message)
+                    else -> Unit
+                }
+            }
+
+            val latest = live.last()
+            val first = StepLog("Plan · Adjust volume", "In progress · Adjust volume\nPending · Open Spotify")
+            val next = StepLog("Plan · Open Spotify", "Done · Adjust volume\nIn progress · Open Spotify")
+            assertEquals(listOf(first), live.first())
+            assertEquals("Set media volume", latest[1].text)
+            assertEquals(listOf(first, latest[1], next, next), latest)
+            // The fake phone has 15 media levels. Its readback for 50% is 8/15, or 53%.
+            assertTrue(latest[1].detail.orEmpty().contains("53%"))
+            assertEquals(latest, StepsCodec.decode(StepsCodec.encode(rows.finish())))
+            assertEquals(2, model.calls)
+        } finally {
+            Lang.korean = previousLanguage
+        }
     }
 
     @Test fun independentDataToolsInOneTurnAllRunButOnlyOnePhoneAction() = runTest {
@@ -233,7 +281,7 @@ class AgentLoopTest {
         val model = FakeModelClient(listOf(tap(), finish()))
         val events = rig(model).loop.run(emptyList(), "t", observeFirst = true).toList()
         assertEquals(listOf(AgentEvent.DeviceUse, AgentEvent.Thinking), events.take(2))
-        assertTrue(events.contains(AgentEvent.Acting("탭: A")))
+        assertEquals("탭: A", events.filterIsInstance<AgentEvent.Acting>().single().description)
         assertEquals(AgentEvent.Finished("완료"), events.last())
     }
 
@@ -475,11 +523,11 @@ class AgentLoopTest {
             .toList()
         assertEquals(events.toString(), 1, events.count { it == AgentEvent.DeviceUse })
         val at = events.indexOf(AgentEvent.DeviceUse)
-        val acting = events.withIndex().filter { it.value is AgentEvent.Acting }.map { it.index }
-        assertEquals(events.toString(), 2, acting.size)
-        assertTrue(events.toString(), acting[0] < at)
-        assertEquals(events.toString(), at + 1, acting[1])
-        assertTrue((events[acting[1]] as AgentEvent.Acting).description.startsWith("탭"))
+        val plan = events.filterIsInstance<AgentEvent.PlanUpdated>().single()
+        assertTrue(events.toString(), events.indexOf(plan) < at)
+        val tap = events.filterIsInstance<AgentEvent.Acting>().single()
+        assertEquals(events.toString(), at + 1, events.indexOf(tap))
+        assertTrue(tap.description.startsWith("탭"))
         assertEquals(0, callsAtDeviceUse)
     }
 
@@ -742,11 +790,18 @@ class AgentLoopTest {
         val timings = mutableListOf<StepTimings>()
         val dev = FakeDeviceController(listOf(snap))
         val loop = AgentLoop(model, ToolExecutor(dev, FakeUserGate()), SteeringQueue(), onTimings = { timings += it })
-        loop.run(emptyList(), "t", observeFirst = false).toList()
+        loop.run(emptyList(), "t", observeFirst = true, images = listOf(InputItem.UserImage("image"))).toList()
         assertEquals(listOf(1, 2), timings.map { it.step })
         assertEquals(listOf("tap"), timings[0].tools)
         assertTrue(timings[0].screenChars > 0)
-        assertTrue(timings[0].inputChars > 0)
+        assertTrue(model.inputs[1].filterIsInstance<InputItem.DeveloperText>().single().text.contains("observation ref"))
+        for ((i, input) in model.inputs.withIndex()) {
+            val textChars = input.filterIsInstance<InputItem.UserText>().sumOf { it.text.length } +
+                input.filterIsInstance<InputItem.DeveloperText>().sumOf { it.text.length } +
+                input.filterIsInstance<InputItem.FunctionCall>().sumOf { it.argumentsJson.length } +
+                input.filterIsInstance<InputItem.FunctionOutput>().sumOf { it.output.length }
+            assertEquals(model.prompts[i].length + textChars, timings[i].inputChars)
+        }
         assertEquals(listOf("finish"), timings[1].tools)
     }
 
@@ -767,10 +822,16 @@ class AgentLoopTest {
         assertTrue((helper.inputs[0][0] as InputItem.UserText).text.startsWith("Task: 결과 목록"))
         assertTrue("helper offers only in-app tools", helper.toolNames[0].containsAll(listOf("scroll", "tap", "report")))
         assertTrue(helper.toolNames[0].none { it == "open_app" || it == "delegate" || it == "finish" })
+        assertEquals(helper.specs[0], helper.specs[1])
+        for (tool in helper.specs[0]) {
+            val props = tool.parameters["properties"] as JsonObject
+            assertTrue(tool.name, StepObservations.FIELD in props)
+            assertFalse(tool.name, "user_authorized" in props)
+        }
         val back = main.inputs[1].last() as InputItem.FunctionOutput
         assertTrue(back.output, back.output.startsWith("DELEGATE DONE (helper steps: 2, scrolls: 1)\nA 1000원"))
         assertTrue(back.output.contains("# Screen"))
-        assertTrue(events.contains(AgentEvent.Acting("빠른 도우미: 결과 목록을 끝까지 내리며 상품명과 가격을 모아")))
+        assertTrue(events.filterIsInstance<AgentEvent.Acting>().any { it.description == "빠른 도우미: 결과 목록을 끝까지 내리며 상품명과 가격을 모아" })
         assertTrue(events.any { it is AgentEvent.Acting && it.description.startsWith("⚡ ") })
         assertEquals(AgentEvent.Finished("완료"), events.last())
     }

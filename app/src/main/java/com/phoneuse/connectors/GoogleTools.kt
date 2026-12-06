@@ -1,6 +1,7 @@
 package com.phoneuse.connectors
 
 import com.phoneuse.i18n.tr
+import com.phoneuse.agent.ActionFact
 import com.phoneuse.agent.ToolResult
 import com.phoneuse.agent.UserGate
 import com.phoneuse.cards.DraftCard
@@ -116,7 +117,8 @@ class GoogleTools(private val api: GoogleApi) {
         return ToolResult(
             "OK: Gmail에 초안을 저장했어요 (draft_id $id). 초안 카드를 보여줬어요. 보내려면 사용자가 원할 때 gmail_send를 같은 내용으로 호출하세요.",
             null, null, null,
-            card = DraftCard("email", to, subject.ifBlank { null }, body)
+            card = DraftCard("email", to, subject.ifBlank { null }, body),
+            fact = ActionFact.Returned,
         )
     }
 
@@ -129,7 +131,7 @@ class GoogleTools(private val api: GoogleApi) {
             flat.take(BODY_PREVIEW_CHARS) + tr("… (${flat.length - BODY_PREVIEW_CHARS} more characters)", "… (${flat.length - BODY_PREVIEW_CHARS}자 더 있음)")
         }
         if (!gate.confirm(RiskCategory.SEND, tr("Send mail: $to · \"${subject.take(PREVIEW_CHARS)}\" — \"$preview\"", "메일 보내기: $to · \"${subject.take(PREVIEW_CHARS)}\" — \"$preview\""))) {
-            return ToolResult("CANCELLED by user", null, null, null)
+            return ToolResult("CANCELLED by user", null, null, null, fact = ActionFact.Declined)
         }
         val key = Triple(to, subject, body)
         val draftId = synchronized(drafts) { drafts.remove(key) } ?: api.createDraft(to, subject, body)
@@ -137,9 +139,9 @@ class GoogleTools(private val api: GoogleApi) {
         return ok("OK: 메일을 보냈어요${messageId?.let { " (message_id $it)" }.orEmpty()}")
     }
 
-    private fun ok(output: String) = ToolResult(output, null, null, null)
+    private fun ok(output: String) = ToolResult(output, null, null, null, fact = ActionFact.Returned)
 
-    private fun fail(reason: String) = ToolResult("ERROR: $reason", null, null, null)
+    private fun fail(reason: String) = ToolResult("ERROR: $reason", null, null, null, fact = ActionFact.Failed)
 
     private fun JsonObject.str(key: String): String? = when (val v = this[key]) {
         null, is JsonNull -> null

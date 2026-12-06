@@ -16,6 +16,8 @@ private val index = prop("integer", "Element number shown as [n] on the screen."
 private val coordX = prop("integer", "X pixel coordinate.")
 private val coordY = prop("integer", "Y pixel coordinate.")
 
+internal const val MAX_LINK_LABEL_LENGTH = 120
+
 private val direction = enumProp("Scroll direction.", listOf("up", "down", "left", "right"))
 
 private val batchActions = buildJsonObject {
@@ -162,9 +164,12 @@ internal object ScreenToolSpecs {
                 "(intent://...#Intent;...;end), or a bare Settings action such as android.settings.DISPLAY_SETTINGS.",
             schema(
                 required = listOf("uri"),
-                props = mapOf("uri" to prop("string", "URI, intent: URI, or android.settings.* action name.")),
+                props = mapOf(
+                    "uri" to prop("string", "URI, intent: URI, or android.settings.* action name."),
+                    "label" to prop("string", "Optional short action label for the chat in the user's language, up to $MAX_LINK_LABEL_LENGTH characters. " +
+                        "Describe what you intend to do, for example ‘Find the train timetable’. Omit the URI and any claimed outcome."),
+                ),
             ),
-
         ),
         ToolSpec(
             "list_apps",

@@ -60,20 +60,21 @@ internal class PeopleModule(
             return fail("invalid arguments: ${e.message}")
         }
         return when (reply) {
-            is PhoneReply.Ok -> ToolResult(reply.text, null, null, null, card = reply.card)
+            is PhoneReply.Ok -> ToolResult(reply.text, null, null, null, card = reply.card, fact = reply.actionFact())
             is PhoneReply.PermissionNeeded -> ToolResult(
                 PermissionNote.text(reply.text),
                 null, null, null,
                 card = if (asked.add(reply.label)) PermissionCard(reply.label, reply.permissions) else null,
+                fact = ActionFact.Permission,
             )
-            is PhoneReply.Failed, PhoneReply.Cancelled -> ToolResult(reply.text, null, null, null)
+            is PhoneReply.Failed, PhoneReply.Cancelled -> ToolResult(reply.text, null, null, null, fact = reply.actionFact())
         }
     }
 
     /** Provider reads and writes block, so they run off the caller's thread. */
     private suspend fun <T> io(block: suspend () -> T): T = withContext(Dispatchers.IO) { block() }
 
-    private fun fail(reason: String) = ToolResult("ERROR: $reason", null, null, null)
+    private fun fail(reason: String) = ToolResult("ERROR: $reason", null, null, null, fact = ActionFact.Failed)
 
     companion object {
         const val RECENT_CALLS = "recent_calls"

@@ -284,9 +284,10 @@ class PhotosTool(
         } catch (e: SecurityException) {
             return readPermission()
         }
-        if (copied == 0) return PhoneReply.Failed("사진을 복사하지 못했어요")
+        val outcome = PhoneOutcome.photosCopied(copied, wanted.size)
+        if (copied == 0) return PhoneReply.Failed("사진을 복사하지 못했어요", outcome)
         val missed = if (copied < wanted.size) " (${wanted.size - copied}장은 읽지 못했어요)" else ""
-        return PhoneReply.Ok("OK: 앨범 '$clean'에 ${copied}장을 복사했어요 (Pictures/$clean, 원본은 그대로)$missed.")
+        return PhoneReply.Ok("OK: 앨범 '$clean'에 ${copied}장을 복사했어요 (Pictures/$clean, 원본은 그대로)$missed.", outcome = outcome)
     }
 
     suspend fun wallpaper(uri: String, confirm: suspend (String) -> Boolean): PhoneReply {

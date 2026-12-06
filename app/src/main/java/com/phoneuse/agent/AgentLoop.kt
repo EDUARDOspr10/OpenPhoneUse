@@ -7,6 +7,7 @@ import com.phoneuse.i18n.Lang
 import com.phoneuse.cards.CardSpec
 import com.phoneuse.chat.ForgottenMemory
 import com.phoneuse.chat.MemoryRef
+import com.phoneuse.chat.PlanRevision
 import com.phoneuse.model.Citation
 import com.phoneuse.model.InputItem
 import com.phoneuse.model.ModelClient
@@ -34,7 +35,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 sealed interface AgentEvent {
     data object Thinking : AgentEvent
-    data class Acting(val description: String) : AgentEvent
+    data class Acting(val description: String, val stepId: Int? = null) : AgentEvent
+    data class PlanUpdated(val plan: PlanRevision) : AgentEvent
+    data class StepDetail(val stepId: Int, val direct: String, val uncertain: String? = null) : AgentEvent
+    data class StepObserved(val stepId: Int, val observation: String) : AgentEvent
     /**
      * The text of a turn that also made tool calls. That text has already been streamed as [TextDelta]s, so
      * consumers must not render both.
@@ -136,6 +140,8 @@ class AgentLoop(
     private val inputBudgetChars: Int = INPUT_BUDGET_CHARS,
     /** Jitter for retry waits (tests pass a seeded one). */
     private val random: kotlin.random.Random = kotlin.random.Random.Default,
+    /** Enables optional observations on the model calls the run already makes. */
+    private val describePreviousStep: Boolean = true,
 ) {
     private val helper = helperModel?.let { Helper(it, executor) }
 
@@ -143,7 +149,10 @@ class AgentLoop(
      * The tools offered to the main model: delegate whenever there is a helper. It stays listed after the helper
      * fails (it then answers with an error), so the tool list, and with it the prompt cache, never changes mid-run.
      */
-    private val tools = executor.specs.filter { it.name != "delegate" || helper != null }
+    private val tools = (if (describePreviousStep) executor.modelSpecs else executor.specs)
+        .filter { it.name != "delegate" || helper != null }
+    private val carriers = if (describePreviousStep) executor.observationTools intersect tools.map { it.name } else emptySet()
+    private val modelInstructions = if (describePreviousStep) instructions + "\n" + StepObservations.INSTRUCTION else instructions
 
     /**
      * Runs one user [message] on top of the earlier conversation [history]. With [observeFirst] the current
@@ -197,6 +206,8 @@ class AgentLoop(
         note: String?,
     ) {
         val input = ArrayList<InputItem>(history)
+        val progress = StepProgress { emit(it) }
+        val observations = StepObservations(carriers)
         note?.takeIf { it.isNotBlank() }?.let { input += InputItem.DeveloperText(it) }
         input += InputItem.UserText(message, images)
         // Where the newest full screen tree is in the input and that screen; older ones are cut to a one-line digest.
@@ -301,9 +312,11 @@ class AgentLoop(
             val started = System.nanoTime()
             var restarts = 0
             var turn: ModelTurn
+            val acceptedInputChars: Int
             while (true) {
+                val request = observations.requestInput(input)
                 val next = try {
-                    streamTurn(input, watch.takeIf { restarts < Speculation.MAX_RESTARTS })
+                    streamTurn(request, watch.takeIf { restarts < Speculation.MAX_RESTARTS })
                 } catch (e: Overflow) {
                     // Too long for the model after all: cut down to the last couple of steps and try once more.
                     if (overflowRetried || !compact(MIN_KEEP_STEPS)) throw Fail(ModelRetry.message(e.error))
@@ -312,23 +325,29 @@ class AgentLoop(
                 }
                 if (next != null) {
                     turn = next
+                    acceptedInputChars = modelInstructions.length + textSize(request)
                     break
                 }
                 // The screen changed after the model was sent it: show the new one and ask again.
                 restarts++
                 val observed = executor.observe()
+                observations.refresh(if (executor.canDescribeScreen(observed)) observed.screen else null)
                 observed.screen?.let { current = it }
                 addOutput(InputItem.UserText(SCREEN_CHANGED + observed.output.removePrefix("# Screen\n")), observed.screen)
                 watch = executor.takeWatch()
             }
             watch = null
+            val runs = runnable(turn.calls)
+            // A call after finish won't run, including when steering supersedes that finish.
+            val finishAt = runs.indexOfFirst { it.name == "finish" }
+            progress.accept(observations, if (finishAt < 0) runs else runs.take(finishAt + 1))
             // Attached photos go with the first model call only; later steps carry the model's own reading of them.
             if (step == 1) dropAttachedImages(input)
             val millis = (System.nanoTime() - started) / 1_000_000
             turn.usage?.let { emit(AgentEvent.Usage(step, it.inputTokens, it.outputTokens, millis, it.cachedTokens)) }
             val timing = StepTimings(
                 step, millis, turn.firstByteMs, turn.firstOutputMs, turn.usage?.inputTokens,
-                instructions.length + textSize(input), restarts = restarts,
+                acceptedInputChars, restarts = restarts,
             )
             executor.clock.reset()
             val toolsStarted = System.nanoTime()
@@ -370,17 +389,17 @@ class AgentLoop(
                 emit(AgentEvent.Log(turn.text))
                 input += InputItem.AssistantText(turn.text)
             }
-            val runs = runnable(turn.calls)
             var ended = false
-            for (call in turn.calls) {
+            for (original in turn.calls) {
                 // Parallel calls exist so a plan update or data lookups can ride along with the action; any other
                 // screen action after the first is sent back unrun, since it was chosen on a screen that is gone.
                 // After a finish that the user's new instruction overrode, the rest of the turn is not run either.
-                if (ended || runs.none { it === call }) {
-                    input += call
-                    addOutput(InputItem.FunctionOutput(call.callId, if (ended) AFTER_FINISH else ONE_ACTION), null)
+                if (ended || runs.none { it === original }) {
+                    input += original
+                    addOutput(InputItem.FunctionOutput(original.callId, if (ended) AFTER_FINISH else ONE_ACTION), null)
                     continue
                 }
+                val call = observations.dispatch(original)
                 if (!deviceUsed && (call.name in ToolExecutor.DEVICE_TOOLS || call.name == "delegate")) {
                     // Before the helper's first look as well: the touch blocker and the service check come first.
                     emit(AgentEvent.DeviceUse)
@@ -390,23 +409,25 @@ class AgentLoop(
                 // finish is reported once, by the Finished event below; a card shows itself.
                 val description = describe(call, current)
                 val tipDescription = if (Lang.korean) description else describe(call, current, korean = true)
-                if (call.name !in QUIET_TOOLS) emit(AgentEvent.Acting(description))
+                val actionId = if (call.name !in QUIET_TOOLS) progress.start(description) else null
 
                 val screenBefore = current
                 val before = current?.packageName
                 toolNames += call.name
                 if (call.name == "delegate" && helper != null) {
-                    input += call
+                    input += original
                     if (!helper.available) {
                         addOutput(InputItem.FunctionOutput(call.callId, HELPER_DOWN), null)
                         continue
                     }
-                    val r = runHelper(helper, call, step)
+                    val r = runHelper(helper, call, step, progress, observations)
                     addOutput(InputItem.FunctionOutput(call.callId, annotate(Helper.output(r), step, description, r.screen)), r.screen)
                     r.screen?.let { current = it }
                     continue
                 }
-                val result = executor.execute(call, current)
+                val result = executor.execute(call, current, onFact = { progress.recordFact(actionId, it) })
+                progress.complete(actionId, call.name, result, observations)
+                result.plan?.let { emit(AgentEvent.PlanUpdated(it)) }
                 // Debug builds only: arguments and outputs carry typed text, messages and screen contents.
                 if (BuildConfig.DEBUG) {
                     TRACE.info("step=$step call=${call.name} args=${call.argumentsJson.take(300)} -> ${result.output.take(1500).replace('\n', '|')}")
@@ -414,7 +435,8 @@ class AgentLoop(
                 // The user wrote while the run was finishing: it goes on with the new instruction instead.
                 val overridden = result.finishedSummary != null && !steering.closeIfEmpty()
                 val output = if (overridden) NOT_FINISHED else result.output
-                input += call
+                // Providers replay their original calls, including signed content and thought signatures.
+                input += original
                 addOutput(InputItem.FunctionOutput(call.callId, annotate(output, step, description, result.screen)), result.screen)
                 result.screenshot?.let { addImage(input, it) }
                 result.screen?.let { current = it }
@@ -473,7 +495,9 @@ class AgentLoop(
     }
 
     /** Runs [call] (a delegate) on [helper], showing each helper action as a progress line. */
-    private suspend fun FlowCollector<AgentEvent>.runHelper(helper: Helper, call: InputItem.FunctionCall, step: Int): Helper.Result {
+    private suspend fun FlowCollector<AgentEvent>.runHelper(
+        helper: Helper, call: InputItem.FunctionCall, step: Int, progress: StepProgress, observations: StepObservations,
+    ): Helper.Result {
         val args = try {
             Json.parseToJsonElement(call.argumentsJson) as? JsonObject
         } catch (e: Exception) {
@@ -484,14 +508,23 @@ class AgentLoop(
         val doneWhen = (args["done_when"] as? JsonPrimitive)?.content
         val steps = ((args["max_steps"] as? JsonPrimitive)?.content?.toIntOrNull() ?: Helper.DEFAULT_STEPS)
             .coerceIn(1, Helper.MAX_STEPS)
-        emit(AgentEvent.Acting(tr("Quick helper: ${task.take(60)}", "빠른 도우미: ${task.take(60)}")))
-        return helper.run(
+        val parent = progress.start(tr("Quick helper: ${task.take(60)}", "빠른 도우미: ${task.take(60)}"))
+        val helperObservations = StepObservations(
+            if (describePreviousStep) (carriers intersect Helper.TOOLS) + "report" else emptySet(), fromHelper = true,
+        )
+        val result = helper.run(
             task, doneWhen, steps,
-            onAction = { c, screen -> emit(AgentEvent.Acting("⚡ " + describe(c, screen))) },
+            onAction = { c, screen -> progress.start("⚡ " + describe(c, screen)) },
+            progress = progress, observations = helperObservations, describePreviousStep = describePreviousStep,
             onUsage = { u -> emit(AgentEvent.Usage(step, u.inputTokens, u.outputTokens, 0)) },
             interrupted = { steering.pending() },
             random = random,
         )
+        val handedOff = helperObservations.transferTo(observations, result.screen)
+        emit(AgentEvent.StepDetail(parent, if (result.ok) tr("The helper finished its part.", "도우미가 맡은 작업을 마쳤어요.")
+            else tr("The helper stopped before finishing its part.", "도우미가 맡은 작업을 마치기 전에 멈췄어요.")))
+        val label = if (handedOff) observations.targetLabel else null
+        return if (label == null) result else result.copy(report = result.report + "\nLast helper control label: " + JsonPrimitive(label))
     }
 
     /** The text of an item that can carry a screen tree (a tool result or the first observation). */
@@ -619,7 +652,7 @@ class AgentLoop(
         onSearch: (WebSearchCall) -> Unit,
         onRetry: () -> Unit,
     ): ModelTurn = try {
-        ModelRetry.call(onRetry, random) { model.next(instructions, input, tools, onTextDelta, onSearch) }
+        ModelRetry.call(onRetry, random) { model.next(modelInstructions, input, tools, onTextDelta, onSearch) }
     } catch (e: ModelException) {
         val status = e.status
         when {
@@ -696,6 +729,16 @@ class AgentLoop(
         }
     }
 
+    /** The optional label is presentation text. The URI goes to the device even if its label is unusable. */
+    private fun openLinkLabel(args: JsonObject?): String? {
+        val label = (args?.get("label") as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim() ?: return null
+        if (label.codePointCount(0, label.length) > MAX_LINK_LABEL_LENGTH || !label.codePoints().anyMatch(Character::isLetter)) return null
+        if (label.any { it.isISOControl() || it == '\u2028' || it == '\u2029' }) return null
+        val uri = (args["uri"] as? JsonPrimitive)?.content?.trim()
+        if (!uri.isNullOrEmpty() && label.contains(uri, ignoreCase = true)) return null
+        return label.takeUnless { LINK_IN_LABEL.containsMatchIn(it) }
+    }
+
     private fun describe(call: InputItem.FunctionCall, current: CompressedScreen?, korean: Boolean = Lang.korean): String {
         val verb = VERBS[call.name]?.let { if (korean) it.second else it.first } ?: call.name
         val args = try {
@@ -703,15 +746,18 @@ class AgentLoop(
         } catch (e: Exception) {
             null
         }
+        if (call.name == "open_uri") return openLinkLabel(args) ?: verb
+        if (call.name == "set_volume") return ControlsModule.volumeLabel(args, korean)
         val target = args?.let { a ->
             (a["index"] as? JsonPrimitive)?.intOrNull?.let { current?.labels?.get(it) }
                 ?: TARGET_KEYS.firstNotNullOfOrNull { k -> (a[k] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() } }
         }
-        if (call.name == "update_plan") return PlanModule.current(args)?.let { "$verb: $it" } ?: verb
         return if (target != null) "$verb: ${target.removePrefix("/storage/emulated/0/")}" else verb
     }
 
     private companion object {
+        private val LINK_IN_LABEL = Regex("""(?i)(?:^[a-z][a-z\d+.-]*:\S*$|\b[a-z][a-z\d+.-]*://|\bandroid\.settings\.)""")
+
         const val ONE_ACTION = "NOT RUN: one phone action per turn (update_plan and data tools may go along with it). Call it again if it is still needed on the screen above."
         const val AFTER_FINISH = "NOT RUN: the user sent a new instruction before the task finished."
         const val NOT_FINISHED = "NOT FINISHED: the user sent a new instruction (below) while you were finishing. Follow it, then finish again."
@@ -749,7 +795,7 @@ class AgentLoop(
         /** Starts the note sent when the screen changed while the model was deciding (see [Speculation]). */
         const val SCREEN_CHANGED = "# Screen changed while you were deciding (act on this one)\n"
 
-        val QUIET_TOOLS = setOf("finish", "show_card", "remember", "forget", "delegate")
+        val QUIET_TOOLS = setOf("finish", "show_card", "remember", "forget", "delegate", PlanModule.NAME)
 
         /** Actions that make up an app tip: the ones that change the screen. */
         val TIP_ACTIONS = setOf("tap", "long_press", "type_text", "scroll", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "batch")
@@ -771,7 +817,6 @@ class AgentLoop(
         private val TRACE: java.util.logging.Logger = java.util.logging.Logger.getLogger("PU_TRACE")
 
         val VERBS: Map<String, Pair<String, String>> = mapOf(
-            "update_plan" to ("Plan" to "계획"),
             "tap" to ("Tap" to "탭"), "long_press" to ("Long press" to "길게 누르기"), "type_text" to ("Type" to "입력"),
             "scroll" to ("Scroll" to "스크롤"), "swipe" to ("Swipe" to "스와이프"), "pinch" to ("Zoom" to "확대/축소"),
             "rotate" to ("Rotate" to "회전"), "two_finger_swipe" to ("Two-finger swipe" to "두 손가락 스와이프"), "press_key" to ("Key" to "키"),
