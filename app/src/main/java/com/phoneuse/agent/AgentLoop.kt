@@ -140,19 +140,18 @@ class AgentLoop(
     private val inputBudgetChars: Int = INPUT_BUDGET_CHARS,
     /** Jitter for retry waits (tests pass a seeded one). */
     private val random: kotlin.random.Random = kotlin.random.Random.Default,
-    /** Enables optional observations on the model calls the run already makes. */
+    /** Lets the model note what it saw after an action, on a model call the run already makes. */
     private val describePreviousStep: Boolean = true,
 ) {
     private val helper = helperModel?.let { Helper(it, executor) }
 
     /**
-     * The tools offered to the main model: delegate whenever there is a helper. It stays listed after the helper
-     * fails (it then answers with an error), so the tool list, and with it the prompt cache, never changes mid-run.
+     * The tools offered to the main model: delegate whenever there is a helper, and the step note unless step
+     * notes are off. Neither is withdrawn mid-run (delegate answers with an error after the helper fails, and a note
+     * the run no longer asks for is ignored), so the tool list, and with it the prompt cache, never changes.
      */
-    private val tools = (if (describePreviousStep) executor.modelSpecs else executor.specs)
-        .filter { it.name != "delegate" || helper != null }
-    private val carriers = if (describePreviousStep) executor.observationTools intersect tools.map { it.name } else emptySet()
-    private val modelInstructions = if (describePreviousStep) instructions + "\n" + StepObservations.INSTRUCTION else instructions
+    private val tools = executor.specs
+        .filter { (it.name != "delegate" || helper != null) && (it.name != StepNoteModule.NAME || describePreviousStep) }
 
     /**
      * Runs one user [message] on top of the earlier conversation [history]. With [observeFirst] the current
@@ -207,7 +206,7 @@ class AgentLoop(
     ) {
         val input = ArrayList<InputItem>(history)
         val progress = StepProgress { emit(it) }
-        val observations = StepObservations(carriers)
+        val observations = StepObservations(describePreviousStep)
         note?.takeIf { it.isNotBlank() }?.let { input += InputItem.DeveloperText(it) }
         input += InputItem.UserText(message, images)
         // Where the newest full screen tree is in the input and that screen; older ones are cut to a one-line digest.
@@ -325,7 +324,7 @@ class AgentLoop(
                 }
                 if (next != null) {
                     turn = next
-                    acceptedInputChars = modelInstructions.length + textSize(request)
+                    acceptedInputChars = instructions.length + textSize(request)
                     break
                 }
                 // The screen changed after the model was sent it: show the new one and ask again.
@@ -340,7 +339,7 @@ class AgentLoop(
             val runs = runnable(turn.calls)
             // A call after finish won't run, including when steering supersedes that finish.
             val finishAt = runs.indexOfFirst { it.name == "finish" }
-            progress.accept(observations, if (finishAt < 0) runs else runs.take(finishAt + 1))
+            progress.accept(observations, if (finishAt < 0) runs else runs.take(finishAt + 1), turn.text)
             // Attached photos go with the first model call only; later steps carry the model's own reading of them.
             if (step == 1) dropAttachedImages(input)
             val millis = (System.nanoTime() - started) / 1_000_000
@@ -369,19 +368,20 @@ class AgentLoop(
             }
 
             stepStarts += input.size
+            // The run ends on finish or on a response with no call. Text beside a call, a display note included, may be
+            // a progress update: a ModelTurn carries nothing that says which, so the call is answered and the model goes on.
             if (turn.calls.isEmpty()) {
-                reportTimings()
-                // An empty reply is a fault (a response we failed to read), never a silent success.
-                val text = turn.text ?: throw Fail(tr("Error: the model's reply was empty. Please try again", "오류: 모델 답이 비어 있어요. 다시 시도해 주세요"))
-                // The user wrote while this answer was being written: it goes on with the new instruction.
-                if (!steering.closeIfEmpty()) {
-                    input += turn.reasoning
-                    emit(AgentEvent.Log(text))
-                    input += InputItem.AssistantText(text)
-                    continue
+                val text = turn.text
+                if (text == null) {
+                    reportTimings()
+                    throw Fail(tr("Error: the model's reply was empty. Please try again", "오류: 모델 답이 비어 있어요. 다시 시도해 주세요"))
                 }
-                emit(AgentEvent.Finished(text))
-                return
+                if (steering.closeIfEmpty()) {
+                    reportTimings()
+                    emit(AgentEvent.Finished(text))
+                    return
+                }
+                // The user wrote while this answer was being written. Keep the turn in history and continue below.
             }
             // The model's own reasoning goes back in, so the next step remembers its plan and what it tried.
             input += turn.reasoning
@@ -390,16 +390,15 @@ class AgentLoop(
                 input += InputItem.AssistantText(turn.text)
             }
             var ended = false
-            for (original in turn.calls) {
+            for (call in turn.calls) {
                 // Parallel calls exist so a plan update or data lookups can ride along with the action; any other
                 // screen action after the first is sent back unrun, since it was chosen on a screen that is gone.
                 // After a finish that the user's new instruction overrode, the rest of the turn is not run either.
-                if (ended || runs.none { it === original }) {
-                    input += original
-                    addOutput(InputItem.FunctionOutput(original.callId, if (ended) AFTER_FINISH else ONE_ACTION), null)
+                if (ended || runs.none { it === call }) {
+                    input += call
+                    addOutput(InputItem.FunctionOutput(call.callId, if (ended) AFTER_FINISH else ONE_ACTION), null)
                     continue
                 }
-                val call = observations.dispatch(original)
                 if (!deviceUsed && (call.name in ToolExecutor.DEVICE_TOOLS || call.name == "delegate")) {
                     // Before the helper's first look as well: the touch blocker and the service check come first.
                     emit(AgentEvent.DeviceUse)
@@ -415,7 +414,7 @@ class AgentLoop(
                 val before = current?.packageName
                 toolNames += call.name
                 if (call.name == "delegate" && helper != null) {
-                    input += original
+                    input += call
                     if (!helper.available) {
                         addOutput(InputItem.FunctionOutput(call.callId, HELPER_DOWN), null)
                         continue
@@ -435,8 +434,7 @@ class AgentLoop(
                 // The user wrote while the run was finishing: it goes on with the new instruction instead.
                 val overridden = result.finishedSummary != null && !steering.closeIfEmpty()
                 val output = if (overridden) NOT_FINISHED else result.output
-                // Providers replay their original calls, including signed content and thought signatures.
-                input += original
+                input += call
                 addOutput(InputItem.FunctionOutput(call.callId, annotate(output, step, description, result.screen)), result.screen)
                 result.screenshot?.let { addImage(input, it) }
                 result.screen?.let { current = it }
@@ -509,19 +507,19 @@ class AgentLoop(
         val steps = ((args["max_steps"] as? JsonPrimitive)?.content?.toIntOrNull() ?: Helper.DEFAULT_STEPS)
             .coerceIn(1, Helper.MAX_STEPS)
         val parent = progress.start(tr("Quick helper: ${task.take(60)}", "빠른 도우미: ${task.take(60)}"))
-        val helperObservations = StepObservations(
-            if (describePreviousStep) (carriers intersect Helper.TOOLS) + "report" else emptySet(), fromHelper = true,
-        )
+        // The helper is asked nothing, so its requests carry no extra text. Its last action can still be described,
+        // by the main model, when the helper stopped right after it (the hand-over below).
+        val helperObservations = StepObservations(describePreviousStep, fromHelper = true)
         val result = helper.run(
             task, doneWhen, steps,
             onAction = { c, screen -> progress.start("⚡ " + describe(c, screen)) },
-            progress = progress, observations = helperObservations, describePreviousStep = describePreviousStep,
+            progress = progress, observations = helperObservations,
             onUsage = { u -> emit(AgentEvent.Usage(step, u.inputTokens, u.outputTokens, 0)) },
             interrupted = { steering.pending() },
             random = random,
         )
         val handedOff = helperObservations.transferTo(observations, result.screen)
-        emit(AgentEvent.StepDetail(parent, if (result.ok) tr("The helper finished its part.", "도우미가 맡은 작업을 마쳤어요.")
+        emit(AgentEvent.StepDetail(parent, if (result.ok) tr("The helper handed the task back to the main assistant.", "도우미가 메인 AI에 작업을 다시 넘겼어요.")
             else tr("The helper stopped before finishing its part.", "도우미가 맡은 작업을 마치기 전에 멈췄어요.")))
         val label = if (handedOff) observations.targetLabel else null
         return if (label == null) result else result.copy(report = result.report + "\nLast helper control label: " + JsonPrimitive(label))
@@ -652,7 +650,7 @@ class AgentLoop(
         onSearch: (WebSearchCall) -> Unit,
         onRetry: () -> Unit,
     ): ModelTurn = try {
-        ModelRetry.call(onRetry, random) { model.next(modelInstructions, input, tools, onTextDelta, onSearch) }
+        ModelRetry.call(onRetry, random) { model.next(instructions, input, tools, onTextDelta, onSearch) }
     } catch (e: ModelException) {
         val status = e.status
         when {
@@ -795,7 +793,7 @@ class AgentLoop(
         /** Starts the note sent when the screen changed while the model was deciding (see [Speculation]). */
         const val SCREEN_CHANGED = "# Screen changed while you were deciding (act on this one)\n"
 
-        val QUIET_TOOLS = setOf("finish", "show_card", "remember", "forget", "delegate", PlanModule.NAME)
+        val QUIET_TOOLS = setOf("finish", "show_card", "remember", "forget", "delegate", PlanModule.NAME, StepNoteModule.NAME)
 
         /** Actions that make up an app tip: the ones that change the screen. */
         val TIP_ACTIONS = setOf("tap", "long_press", "type_text", "scroll", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "batch")

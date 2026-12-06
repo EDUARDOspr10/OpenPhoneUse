@@ -26,15 +26,7 @@ class StepsCodecTest {
         assertTrue(StepsCodec.decode(null).isEmpty())
     }
 
-    @Test fun aSavedPlanKeepsItsLastChecklistIndependentlyOfActionRows() {
-        val baseline = PlanRevision(listOf(PlanItem("Find speaker", PlanStatus.IN_PROGRESS)))
-        val last = PlanRevision(listOf(PlanItem("Find speaker", PlanStatus.DONE), PlanItem("Set volume", PlanStatus.IN_PROGRESS)))
-        val extras = ReplyExtras(planRevisions = listOf(baseline, last))
-        assertEquals(extras, CardsColumn.decode(CardsColumn.encode(emptyList(), extras)).second)
-        assertEquals(ReplyExtras.NONE, CardsColumn.decode(null).second)
-    }
-
-    @Test fun positionedLegacyRowsKeepTheirOrderIncludingIdenticalUpdates() {
+    @Test fun savedRowsKeepRepeatedPlanUpdatesInOrder() {
         val plan = StepLog("Plan · Adjust volume", "Done · Find speaker\nIn progress · Adjust volume")
         val steps = listOf(StepLog("Wait for speaker"), plan, StepLog("Set media volume", "The phone reported 53%."), plan)
         assertEquals(steps, StepsCodec.decode(StepsCodec.encode(steps)))

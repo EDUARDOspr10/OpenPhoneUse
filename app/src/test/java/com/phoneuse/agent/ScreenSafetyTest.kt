@@ -69,6 +69,20 @@ class ScreenSafetyTest {
         assertEquals(listOf("tap(200,330)"), dev.inner.calls.filter { it.startsWith("tap(") })
     }
 
+    @Test fun relabelledControlIsNotTappedAfterApproval() = runTest {
+        val delete = button("Delete photo", 300)
+        val before = ScreenSnapshot("com.app", 1080, 2400, listOf(delete))
+        val after = before.copy(roots = listOf(delete.copy(text = "Show album details")))
+        val (dev, gate, ex) = setup(before)
+        dev.inner.snapshotHook = { if (gate.confirms.isEmpty()) before else after }
+
+        val result = ex.execute(call("tap", """{"index":1}"""), TreeCompressor.compress(before))
+
+        assertEquals(RiskCategory.DELETE, gate.confirms.single().first)
+        assertEquals(ActionFact.TargetMissing, result.fact)
+        assertTrue(dev.inner.calls.none { it.startsWith("tap(") })
+    }
+
     @Test fun englishAllowUsesTheConsentText() = runTest {
         val s = ScreenSnapshot("com.app", 1080, 2400, listOf(text("Notes wants to access your Google Account", 100), button("Cancel", 200), button("Allow", 300)))
         val (_, gate, ex) = setup(s)

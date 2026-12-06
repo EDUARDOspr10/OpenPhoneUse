@@ -240,19 +240,6 @@ class ToolExecutor(
     /** Every module's offered tools, in registry order (the model prompt; see ToolSpecsPinTest). */
     val specs: List<ToolSpec> = modules.flatMap { m -> m.offered.let { offered -> m.specs.filter { it.name in offered } } }
 
-    /** Only unambiguous, app-owned schemas can carry the app's optional step observation. */
-    internal val observationTools: Set<String> = buildSet {
-        val connectorNames = modules.filterIsInstance<ConnectorModule>().flatMap { it.specs }.map { it.name }.toSet()
-        for ((name, offered) in specs.groupBy { it.name }) {
-            if (name !in connectorNames && offered.size == 1 && StepObservations.canDecorate(offered.single())) add(name)
-        }
-    }
-
-    /** Stable across the run, including turns that have no pending observation. */
-    internal val modelSpecs = specs.map { spec ->
-        if (spec.name in observationTools) StepObservations.decorate(spec) else spec
-    }
-
     /** [DeviceController.interruptions] when the screen was last read; a newer count makes indices stale. */
     private var seenInterruptions: Int? = null
     // A later re-read can belong to the user who took over the screen, even if it shows the same app.

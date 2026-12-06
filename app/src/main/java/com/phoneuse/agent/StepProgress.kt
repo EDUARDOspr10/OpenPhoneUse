@@ -3,7 +3,7 @@ package com.phoneuse.agent
 import com.phoneuse.i18n.tr
 import com.phoneuse.model.InputItem
 
-/** Main and helper actions share row IDs. Each model owns the reference sent with its own screen. */
+/** Main and helper actions share row IDs. Only the main model is sent a reference. */
 internal class StepProgress(private val emit: suspend (AgentEvent) -> Unit) {
     private var nextId = 1
     private var previousTap: Any? = null
@@ -40,8 +40,9 @@ internal class StepProgress(private val emit: suspend (AgentEvent) -> Unit) {
         return AgentEvent.StepDetail(id, direct, fact.uncertain)
     }
 
-    suspend fun accept(observations: StepObservations, calls: List<InputItem.FunctionCall>) {
-        observations.accept(calls)?.let { (id, text) -> emit(AgentEvent.StepObserved(id, text)) }
+    /** [said] is the text of the response the [calls] came in. */
+    suspend fun accept(observations: StepObservations, calls: List<InputItem.FunctionCall>, said: String?) {
+        observations.accept(calls, said)?.let { (id, text) -> emit(AgentEvent.StepObserved(id, text)) }
     }
 }
 

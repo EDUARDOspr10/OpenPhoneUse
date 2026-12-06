@@ -52,7 +52,6 @@ class Helper(private val model: ModelClient, private val executor: ToolExecutor)
         onAction: suspend (InputItem.FunctionCall, CompressedScreen?) -> Int,
         progress: StepProgress,
         observations: StepObservations,
-        describePreviousStep: Boolean,
         onUsage: suspend (Usage) -> Unit,
         interrupted: () -> Boolean = { false },
         random: kotlin.random.Random = kotlin.random.Random.Default,
@@ -66,10 +65,7 @@ class Helper(private val model: ModelClient, private val executor: ToolExecutor)
         input += InputItem.UserText(start.output)
         val journal = ScreenJournal()
         start.screen?.let { journal.revisit(0, "start", it) }
-        val offered = if (describePreviousStep) executor.modelSpecs else executor.specs
-        val tools = offered.filter { it.name in TOOLS }.map(::withoutClaim) +
-            if (describePreviousStep) StepObservations.decorate(REPORT) else REPORT
-        val instructions = if (describePreviousStep) INSTRUCTIONS + "\n" + StepObservations.INSTRUCTION else INSTRUCTIONS
+        val tools = executor.specs.filter { it.name in TOOLS }.map(::withoutClaim) + REPORT
         var scrolls = 0
         var lastText: String? = null
         for (step in 1..maxSteps) {
@@ -79,7 +75,7 @@ class Helper(private val model: ModelClient, private val executor: ToolExecutor)
             // Told before its last call, so what it collected is reported instead of lost at the step limit.
             if (step == maxSteps && maxSteps > 1) input += InputItem.UserText(LAST_STEP)
             val turn = try {
-                ModelRetry.call(random = random) { model.next(instructions, observations.requestInput(input), tools) }
+                ModelRetry.call(random = random) { model.next(INSTRUCTIONS, input, tools) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ModelException) {
@@ -87,14 +83,14 @@ class Helper(private val model: ModelClient, private val executor: ToolExecutor)
                 return Result(false, "helper unavailable (${e.message}); do this yourself", current, scrolls, step - 1)
             }
             turn.usage?.let { onUsage(it) }
-            progress.accept(observations, turn.calls.take(1))
+            // A reference is for the turn right after an action. The helper is never sent one, so its own turn spends it.
+            observations.clear()
             input += turn.reasoning
             turn.text?.let { lastText = it; input += InputItem.AssistantText(it) }
             if (turn.calls.isEmpty()) return Result(true, turn.text ?: "(no report)", current, scrolls, step)
             // One call per turn, as in the main loop: a later call's element numbers were chosen on a screen the
             // first one may have changed. The others go back unrun.
-            val original = turn.calls.first()
-            val call = observations.dispatch(original)
+            val call = turn.calls.first()
             if (call.name == "report") {
                 val args = parse(call.argumentsJson)
                 val ok = (args?.get("ok") as? JsonPrimitive)?.content != "false"
@@ -106,7 +102,7 @@ class Helper(private val model: ModelClient, private val executor: ToolExecutor)
                 input += it
                 input += InputItem.FunctionOutput(it.callId, ONE_CALL)
             }
-            input += original
+            input += call
             if (call.name !in TOOLS) {
                 input += InputItem.FunctionOutput(call.callId, "ERROR: not available to the helper; use report")
                 sendBackUnrun()

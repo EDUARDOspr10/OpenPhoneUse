@@ -37,7 +37,8 @@ internal class RunSteps(private val publish: (List<StepLog>) -> Unit) {
         val action = actions[stepId] ?: return
         if (!action.awaitingObservation) return
         action.awaitingObservation = false
-        rows[action.row] = rows[action.row].copy(detail = action.direct, observation = observation)
+        // The app's own lines stay, the "couldn't confirm" one included. The model's sentence is kept beside them.
+        rows[action.row] = rows[action.row].copy(observation = observation)
         publish(rows.toList())
     }
 

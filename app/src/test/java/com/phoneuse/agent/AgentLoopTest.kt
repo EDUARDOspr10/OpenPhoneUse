@@ -823,9 +823,12 @@ class AgentLoopTest {
         assertTrue("helper offers only in-app tools", helper.toolNames[0].containsAll(listOf("scroll", "tap", "report")))
         assertTrue(helper.toolNames[0].none { it == "open_app" || it == "delegate" || it == "finish" })
         assertEquals(helper.specs[0], helper.specs[1])
+        // Step notes add nothing to the helper's requests: its own prompt, no note tool, no reminder.
+        assertEquals(listOf(Helper.INSTRUCTIONS, Helper.INSTRUCTIONS), helper.prompts)
+        assertTrue(helper.toolNames[0].none { it == StepNoteModule.NAME })
+        assertTrue(helper.inputs.flatten().none { it is InputItem.DeveloperText })
         for (tool in helper.specs[0]) {
             val props = tool.parameters["properties"] as JsonObject
-            assertTrue(tool.name, StepObservations.FIELD in props)
             assertFalse(tool.name, "user_authorized" in props)
         }
         val back = main.inputs[1].last() as InputItem.FunctionOutput
@@ -843,6 +846,19 @@ class AgentLoopTest {
         val withHelper = FakeModelClient(listOf(finish()))
         rig(withHelper, helper = FakeModelClient(emptyList())).loop.run(emptyList(), "t", observeFirst = true).toList()
         assertTrue(withHelper.toolNames[0].contains("delegate"))
+    }
+
+    @Test fun aPlainTextHelperReplyShowsAHandoffEvenWhenTheControlWasNotFound() = runTest {
+        val reply = "I couldn't find the Search control."
+        val main = FakeModelClient(listOf(delegate("Find the Search control"), finish()))
+        val helper = FakeModelClient(listOf(turn(text = reply)))
+        val events = rig(main, helper = helper).loop.run(emptyList(), "Find Search", observeFirst = true).toList()
+
+        val parent = events.filterIsInstance<AgentEvent.Acting>().single()
+        assertEquals(AgentEvent.StepDetail(parent.stepId!!, "도우미가 메인 AI에 작업을 다시 넘겼어요."),
+            events.filterIsInstance<AgentEvent.StepDetail>().single())
+        val handoff = main.inputs[1].filterIsInstance<InputItem.FunctionOutput>().single()
+        assertTrue(handoff.output, handoff.output.startsWith("DELEGATE DONE (helper steps: 1, scrolls: 0)\n$reply"))
     }
 
     @Test fun aFailingHelperHandsTheWorkBackAndTheToolListStaysTheSame() = runTest {

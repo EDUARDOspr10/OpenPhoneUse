@@ -5,7 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class RunStepsTest {
-    @Test fun observationsReplaceOnlyUncertaintyOnTheMatchingAction() {
+    @Test fun observationsAreKeptBesideTheAppsOwnLinesOnTheMatchingAction() {
         val snapshots = mutableListOf<List<StepLog>>()
         val run = RunSteps { snapshots += it }
         run.append("Tap Search", 1)
@@ -20,7 +20,7 @@ class RunStepsTest {
 
         assertEquals("Tapped Search. Couldn't confirm the outcome.", beforeObservation.first().detail)
         val expected = listOf(
-            StepLog("Tap Search", "Tapped Search.", "A list of results appeared."),
+            StepLog("Tap Search", "Tapped Search. Couldn't confirm the outcome.", "A list of results appeared."),
             StepLog("Me: go on"),
             StepLog("Tap Search", "Declined."),
         )

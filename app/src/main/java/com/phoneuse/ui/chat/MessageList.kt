@@ -150,14 +150,6 @@ fun MessageList(
                     // The runner may clear its live rows before the database publishes the saved reply.
                     val panelState = rememberSaveableStateHolder()
                     if (steps.isNotEmpty()) panelState.SaveableStateProvider("steps") { StepsPanel(steps, live = m == null) }
-                    // These older replies stored revisions separately and have no action positions to restore.
-                    val unplaced = m?.extras?.planRevisions.orEmpty()
-                    if (unplaced.isNotEmpty()) {
-                        Column(Modifier.fillMaxWidth()) {
-                            Text(tr("Saved plan updates · timing unavailable", "저장된 계획 업데이트 · 시점 정보 없음"), fontSize = 13.5.sp, color = pu.textSub)
-                            StepLines(unplaced.map { it.asStep() })
-                        }
-                    }
                     if (m == null) LiveAnswer(streaming, liveSearches)
                     else AssistantMessage(m, onCardAction, memoryIds, onForgetMemory, onOpenMemory, memoryTexts, onRestoreMemory, paneCardKey, superseded)
                 }
@@ -527,7 +519,7 @@ private fun StepsPanel(steps: List<StepLog>, live: Boolean) {
 }
 
 @Composable
-private fun StepLines(steps: List<StepLog>, modifier: Modifier = Modifier) {
+private fun StepLines(steps: List<StepLog>, modifier: Modifier) {
     Column(modifier.fillMaxWidth()) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(pu.lineSoft))
         Spacer(Modifier.height(6.dp))
@@ -540,7 +532,7 @@ private fun StepLines(steps: List<StepLog>, modifier: Modifier = Modifier) {
 
 @Composable
 private fun StepLine(step: StepLog) {
-    val detail = step.detail
+    val detail = step.detailText
     var expanded by rememberSaveable { mutableStateOf(false) }
     val toggle = if (detail == null) Modifier else Modifier
         .heightIn(min = 48.dp)
@@ -562,8 +554,7 @@ private fun StepLine(step: StepLog) {
             }
         }
         if (expanded && detail != null) {
-            val description = step.observation?.let { "$detail $it" } ?: detail
-            Text(description, Modifier.padding(start = 24.dp, bottom = 8.dp), fontSize = 13.5.sp, lineHeight = 19.sp, color = pu.text2)
+            Text(detail, Modifier.padding(start = 24.dp, bottom = 8.dp), fontSize = 13.5.sp, lineHeight = 19.sp, color = pu.text2)
         }
     }
 }

@@ -18,7 +18,6 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonObject
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -41,16 +40,18 @@ class StepDescriptionLoopTest {
         Bounds(0, 80, 200, 180), clickable = true,
     )))
 
-    private fun call(name: String, ref: String? = null, note: String = "A list of results appeared.") =
-        InputItem.FunctionCall(name, name, buildJsonObject {
-            when (name) {
-                "tap" -> put("index", 1)
-                "finish" -> put("summary", "Done")
-            }
-            if (ref != null) putJsonObject(StepObservations.FIELD) {
-                put("ref", ref)
-                put("text", note)
-            }
+    private fun call(name: String) = InputItem.FunctionCall(name, name, buildJsonObject {
+        when (name) {
+            "tap" -> put("index", 1)
+            "finish" -> put("summary", "Done")
+        }
+    }.toString())
+
+    /** The model's sentence about the previous action: a call of its own, sent with the turn's action. */
+    private fun note(ref: String, text: String = "A list of results appeared.") =
+        InputItem.FunctionCall("note", StepNoteModule.NAME, buildJsonObject {
+            put("ref", ref)
+            put("text", text)
         }.toString())
 
     private fun turn(vararg calls: InputItem.FunctionCall) = ModelTurn(null, calls.toList(), null)
@@ -67,7 +68,7 @@ class StepDescriptionLoopTest {
                 put("uri", uri)
                 put("label", label)
             }.toString()))
-            2 -> turn(call("finish", requireNotNull(ref), observed))
+            2 -> turn(note(requireNotNull(ref), observed), call("finish"))
             else -> error("Unexpected request")
         } }
         val live = mutableListOf<List<StepLog>>()
@@ -81,11 +82,14 @@ class StepDescriptionLoopTest {
                 else -> Unit
             }
         }
-        val direct = ActionFact.Dispatched("open_uri", true).detail()
-        val expected = listOf(StepLog(label, direct, observed))
+        val fact = ActionFact.Dispatched("open_uri", true)
+        val own = fact.detail() + " " + checkNotNull(fact.uncertain)
+        val expected = listOf(StepLog(label, own, observed))
         assertEquals(label, live.first().single().text)
         assertEquals(expected, live.last())
         assertEquals(expected, StepsCodec.decode(StepsCodec.encode(rows.finish())))
+        // What the expanded row reads: the app's own account first, then the model's sentence as the model's.
+        assertEquals("$own\nAI가 본 내용: $observed", expected.single().detailText)
         assertEquals(listOf("openUri($uri)"), device.calls.filter { it.startsWith("openUri(") })
         assertEquals(2, model.inputs.size)
     }
@@ -143,12 +147,14 @@ class StepDescriptionLoopTest {
                 1 -> turn(call("tap"), call("list_apps"))
                 2 -> {
                     assertEquals(enabled, ref != null)
-                    turn(call("tap", ref))
+                    if (ref != null) turn(note(ref), call("tap")) else turn(call("tap"))
                 }
                 3 -> turn(call("finish"))
                 else -> error("Unexpected follow-up call")
             } }
             val events = loop(model, device, enabled).run(emptyList(), "Open the first result", true).toList()
+            // The note is one tool, offered only with the feature on. It adds no row of its own.
+            assertTrue(model.offeredTools.all { (StepNoteModule.NAME in it) == enabled })
             val rows = events.filterIsInstance<AgentEvent.Acting>()
             assertEquals(3, rows.size)
             val seen = events.filterIsInstance<AgentEvent.StepObserved>()
@@ -172,8 +178,8 @@ class StepDescriptionLoopTest {
         val device = FakeDeviceController(listOf(screen("Search")))
         val model = Script { n, ref -> when (n) {
             1 -> turn(call("tap"))
-            2 -> turn(call("finish", requireNotNull(ref), "From the discarded response."))
-            3 -> turn(call("finish", requireNotNull(ref), "The results are visible."))
+            2 -> turn(note(requireNotNull(ref), "From the discarded response."), call("finish"))
+            3 -> turn(note(requireNotNull(ref), "The results are visible."), call("finish"))
             else -> error("Unexpected follow-up call")
         } }
         device.quickWindowMs = 1000
@@ -193,11 +199,11 @@ class StepDescriptionLoopTest {
             1 -> turn(call("tap"))
             2 -> {
                 oldRef = requireNotNull(ref)
-                turn(call("finish", ref, "From the discarded response."))
+                turn(note(ref, "From the discarded response."), call("finish"))
             }
             3 -> {
                 assertNull(ref)
-                turn(call("finish", oldRef, "The results are visible."))
+                turn(note(oldRef!!, "The results are visible."), call("finish"))
             }
             else -> error("Unexpected follow-up call")
         } }
@@ -224,11 +230,11 @@ class StepDescriptionLoopTest {
             2 -> {
                 oldRef = requireNotNull(ref)
                 sessions++
-                turn(call("finish", ref, "From the discarded response."))
+                turn(note(ref, "From the discarded response."), call("finish"))
             }
             3 -> {
                 assertNull(ref)
-                turn(call("finish", oldRef, "Calendar appeared."))
+                turn(note(oldRef!!, "Calendar appeared."), call("finish"))
             }
             else -> error("Unexpected follow-up call")
         } }
@@ -244,18 +250,268 @@ class StepDescriptionLoopTest {
         assertEquals(1, inner.calls.count { it.startsWith("tap(") })
     }
 
-    @Test fun anUnofferedDelegateCannotDescribeThePreviousTap() = runTest {
+    /**
+     * Text beside a note may be the answer or a progress update, and nothing a provider sends tells the loop which.
+     * So the run ends only on finish or on a response with no call at all; the tests below cover each case.
+     */
+    @Test fun aProgressUpdateSentWithANoteDoesNotFinishTheTask() = runTest {
+        val update = "The results opened. I'll tap the first result next."
+        val device = FakeDeviceController(listOf(screen("Search")))
+        device.snapshotHook = { if (device.calls.any { it.startsWith("tap(") }) screen("First result") else it }
+        val refs = mutableListOf<String?>()
+        val model = Script { n, ref ->
+            refs += ref
+            when (n) {
+                1 -> turn(call("tap"))
+                2 -> ModelTurn(update, listOf(note(requireNotNull(ref))), null)
+                3 -> turn(call("tap"))
+                4 -> turn(call("finish"))
+                else -> error("Unexpected request")
+            }
+        }
+        val events = loop(model, device).run(emptyList(), "Open the first result", true).toList()
+
+        val tapCalls = device.calls.count { it.startsWith("tap(") }
+        val seen = "${model.inputs.size} requests, $tapCalls taps, ended with ${events.last()}"
+        assertEquals(seen, 2, tapCalls)
+        assertEquals(seen, 4, model.inputs.size)
+        // Finished comes once, from the explicit finish, after the second tap's row.
+        assertEquals(seen, AgentEvent.Finished("Done"), events.last())
+        assertEquals(seen, 1, events.count { it is AgentEvent.Finished })
+        val taps = events.filterIsInstance<AgentEvent.Acting>()
+        assertEquals(seen, 2, taps.size)
+        assertTrue(seen, events.indexOf(taps.last()) < events.lastIndex)
+        // The update is shown as progress and the note beside it is still read, for the first tap.
+        assertEquals(listOf(AgentEvent.Log(update)), events.filterIsInstance<AgentEvent.Log>())
+        assertEquals(AgentEvent.StepObserved(taps.first().stepId!!, "A list of results appeared."),
+            events.filterIsInstance<AgentEvent.StepObserved>().single())
+        // The response was not spent on the note alone, so the second tap is asked about as well.
+        assertNull(refs[2])
+        assertNotNull(refs[3])
+        assertNotEquals(refs[1], refs[3])
+    }
+
+    @Test fun anExplicitFinishWithANoteFinishesOnTheSameTurn() = runTest {
+        checkFinishWithNote(maxSteps = 150)
+    }
+
+    @Test fun anExplicitFinishWithANoteFinishesOnTheLastAllowedTurn() = runTest {
+        checkFinishWithNote(maxSteps = 2)
+    }
+
+    private suspend fun checkFinishWithNote(maxSteps: Int) {
+        // With and without text beside the two calls: finish is what ends the run.
+        for (text in listOf(null, "The results page is open.")) {
+            val device = FakeDeviceController(listOf(screen("Search")))
+            device.snapshotHook = { if (device.calls.any { it.startsWith("tap(") }) screen("Results") else it }
+            val model = Script { n, ref -> when (n) {
+                1 -> turn(call("tap"))
+                2 -> ModelTurn(text, listOf(note(requireNotNull(ref)), call("finish")), null)
+                else -> error("Unexpected request")
+            } }
+            val loop = AgentLoop(model, ToolExecutor(device, FakeUserGate()), SteeringQueue(), maxSteps = maxSteps)
+            val events = loop.run(emptyList(), "Tap Search", true).toList()
+
+            assertEquals(AgentEvent.Finished("Done"), events.last())
+            assertEquals(2, model.inputs.size)
+            assertEquals(1, device.calls.count { it.startsWith("tap(") })
+            val step = events.filterIsInstance<AgentEvent.Acting>().single()
+            assertEquals(AgentEvent.StepObserved(step.stepId!!, "A list of results appeared."),
+                events.filterIsInstance<AgentEvent.StepObserved>().single())
+        }
+    }
+
+    @Test fun anAnswerWithNoCallFinishesWithoutAnotherRequestEvenOnTheLastAllowedTurn() = runTest {
+        val answer = "The results page is open."
+        for (maxSteps in listOf(150, 2)) {
+            val device = FakeDeviceController(listOf(screen("Search")))
+            device.snapshotHook = { if (device.calls.any { it.startsWith("tap(") }) screen("Results") else it }
+            val model = Script { n, ref -> when (n) {
+                1 -> turn(call("tap"))
+                2 -> {
+                    // A note was offered. Leaving it out costs nothing.
+                    assertNotNull(ref)
+                    ModelTurn(answer, emptyList(), null)
+                }
+                else -> error("Unexpected request")
+            } }
+            val loop = AgentLoop(model, ToolExecutor(device, FakeUserGate()), SteeringQueue(), maxSteps = maxSteps)
+            val events = loop.run(emptyList(), "Tap Search", true).toList()
+
+            assertEquals(AgentEvent.Finished(answer), events.last())
+            assertEquals(2, model.inputs.size)
+            assertFalse(events.contains(AgentEvent.Log(answer)))
+            assertEquals(1, device.calls.count { it.startsWith("tap(") })
+            assertTrue(events.none { it is AgentEvent.StepObserved })
+        }
+    }
+
+    @Test fun anAnswerSentWithOnlyANoteIsAskedAgainAtOneMoreRequest() = runTest {
+        val first = "The results page is open."
+        val again = "The results page is open now."
+        suspend fun run(maxSteps: Int): Pair<Script, List<AgentEvent>> {
+            val device = FakeDeviceController(listOf(screen("Search")))
+            device.snapshotHook = { if (device.calls.any { it.startsWith("tap(") }) screen("Results") else it }
+            val model = Script { n, ref -> when (n) {
+                1 -> turn(call("tap"))
+                2 -> ModelTurn(first, listOf(note(requireNotNull(ref))), null)
+                3 -> {
+                    // No action came in between, so there is nothing new to describe.
+                    assertNull(ref)
+                    ModelTurn(again, emptyList(), null)
+                }
+                else -> error("Unexpected request")
+            } }
+            val loop = AgentLoop(model, ToolExecutor(device, FakeUserGate()), SteeringQueue(), maxSteps = maxSteps)
+            val events = loop.run(emptyList(), "Tap Search", true).toList()
+            assertEquals(1, device.calls.count { it.startsWith("tap(") })
+            val step = events.filterIsInstance<AgentEvent.Acting>().single()
+            assertEquals(AgentEvent.StepObserved(step.stepId!!, "A list of results appeared."),
+                events.filterIsInstance<AgentEvent.StepObserved>().single())
+            return model to events
+        }
+        // The note's call is answered like any other, and the model's next response with no call is the answer.
+        val (model, events) = run(maxSteps = 150)
+        assertEquals(AgentEvent.Finished(again), events.last())
+        assertEquals(3, model.inputs.size)
+        assertEquals(listOf(AgentEvent.Log(first)), events.filterIsInstance<AgentEvent.Log>())
+        val next = model.inputs.last()
+        assertTrue(InputItem.AssistantText(first) in next)
+        assertEquals(InputItem.FunctionOutput("note", "OK"), next.last())
+        // With no turn left to ask again, the run stops at the limit: the loop does not take the text for the answer.
+        val (limited, stopped) = run(maxSteps = 2)
+        assertEquals(2, limited.inputs.size)
+        assertEquals(AgentEvent.Failed("단계 한도 초과"), stopped.last())
+    }
+
+    private data class SteeredRun(val requests: Int, val taps: Int, val freshRefForSecondTap: Boolean, val secondTapNoteRead: Boolean)
+
+    @Test fun aQueuedInstructionAfterAnAnswerKeepsTheTurnAndStillAsksAboutTheNextTap() = runTest {
+        val firstAnswer = "The results page is open."
+        val instruction = "Open the first result."
+        val secondNote = "The first result opened."
+        suspend fun run(withNote: Boolean): SteeredRun {
+            val device = FakeDeviceController(listOf(screen("Search")))
+            device.snapshotHook = { if (device.calls.any { it.startsWith("tap(") }) screen("First result") else it }
+            val steering = SteeringQueue()
+            val firstTap = InputItem.FunctionCall("tap-1", "tap", """{"index":1}""")
+            val secondTap = InputItem.FunctionCall("tap-2", "tap", """{"index":1}""")
+            var firstNote: InputItem.FunctionCall? = null
+            val refs = mutableListOf<String?>()
+            val model = Script { n, ref ->
+                refs += ref
+                when (n) {
+                    1 -> turn(firstTap)
+                    2 -> {
+                        // The user writes while the answer is being written.
+                        assertTrue(steering.post(instruction))
+                        if (withNote) firstNote = note(requireNotNull(ref))
+                        ModelTurn(firstAnswer, listOfNotNull(firstNote), null)
+                    }
+                    3 -> turn(secondTap)
+                    4 -> if (ref != null) turn(note(ref, secondNote), call("finish")) else turn(call("finish"))
+                    else -> error("Unexpected request")
+                }
+            }
+            val events = AgentLoop(model, ToolExecutor(device, FakeUserGate()), steering)
+                .run(emptyList(), "Tap Search", true).toList()
+
+            assertEquals(AgentEvent.Finished("Done"), events.last())
+            assertEquals(1, events.count { it is AgentEvent.Finished })
+            assertEquals(listOf(AgentEvent.Log(firstAnswer)), events.filterIsInstance<AgentEvent.Log>())
+            // The run went on with the instruction given once and the first turn kept whole: its call and that
+            // call's result, the answer, and the note's call and result when there was one.
+            val order = "User instruction: $instruction"
+            assertTrue(model.inputs.take(2).none { request -> request.any { it is InputItem.UserText && it.text.contains(instruction) } })
+            for (request in model.inputs.drop(2)) {
+                assertEquals(1, request.count { it is InputItem.UserText && it.text.contains(instruction) })
+                val tapAt = request.indexOf(firstTap)
+                assertEquals("tap-1", (request[tapAt + 1] as InputItem.FunctionOutput).callId)
+                val answerAt = request.indexOf(InputItem.AssistantText(firstAnswer))
+                assertTrue(tapAt in 0 until answerAt)
+                val afterAnswer = listOfNotNull(firstNote, firstNote?.let { InputItem.FunctionOutput(it.callId, "OK") })
+                assertEquals(afterAnswer + InputItem.UserText(order), request.subList(answerAt + 1, answerAt + 2 + afterAnswer.size))
+            }
+            assertEquals(InputItem.UserText(order), model.inputs[2].last())
+            // The first tap's reference was for the turn right after it. The second tap gets one of its own.
+            assertNull(refs[2])
+            val reminder = model.inputs[3].filterIsInstance<InputItem.DeveloperText>().singleOrNull()?.text
+            val secondRef = reminder?.takeIf { "after your tap call" in it }?.substringAfterLast("Previous action observation ref: ", "")
+            val rows = events.filterIsInstance<AgentEvent.Acting>()
+            return SteeredRun(
+                requests = model.inputs.size,
+                taps = device.calls.count { it.startsWith("tap(") },
+                freshRefForSecondTap = !secondRef.isNullOrEmpty() && secondRef != refs[1],
+                secondTapNoteRead = AgentEvent.StepObserved(rows.last().stepId!!, secondNote) in events,
+            )
+        }
+        val asked = SteeredRun(requests = 4, taps = 2, freshRefForSecondTap = true, secondTapNoteRead = true)
+        assertEquals("without a note beside the first answer", asked, run(withNote = false))
+        assertEquals("with a note beside the first answer", asked, run(withNote = true))
+    }
+
+    @Test fun aNoteSentInAResponseOfItsOwnCostsOneRequestAndTheRunStopsAsking() = runTest {
         val device = FakeDeviceController(listOf(screen("Search")))
         val model = Script { n, ref -> when (n) {
             1 -> turn(call("tap"))
-            2 -> turn(call("delegate", requireNotNull(ref)))
+            2 -> turn(note(requireNotNull(ref)))
+            3 -> {
+                assertNull(ref)
+                turn(call("tap"))
+            }
+            4 -> {
+                // The second tap is as uncertain as the first, but the run no longer asks about it.
+                assertNull(ref)
+                turn(note("made-up", "Sent alone again."))
+            }
+            5 -> turn(call("finish"))
+            else -> error("Unexpected follow-up call")
+        } }
+        val events = loop(model, device).run(emptyList(), "Search", true).toList()
+        assertTrue(events.toString(), events.last() is AgentEvent.Finished)
+        assertEquals(5, model.inputs.size)
+        val taps = events.filterIsInstance<AgentEvent.Acting>()
+        assertEquals(2, taps.size)
+        assertEquals(AgentEvent.StepObserved(taps.first().stepId!!, "A list of results appeared."),
+            events.filterIsInstance<AgentEvent.StepObserved>().single())
+        assertNotNull(events.filterIsInstance<AgentEvent.StepDetail>().last().uncertain)
+        assertTrue(model.inputs.drop(2).none { request -> request.any { it is InputItem.DeveloperText } })
+        // A note nobody asked for is answered the same way and changes nothing.
+        for (request in listOf(model.inputs[2], model.inputs[4])) {
+            assertEquals("OK", request.filterIsInstance<InputItem.FunctionOutput>().last().output)
+        }
+    }
+
+    @Test fun aNoteAfterTheNextActionInTheSameResponseIsStillRead() = runTest {
+        val device = FakeDeviceController(listOf(screen("Search")))
+        val model = Script { n, ref -> when (n) {
+            1 -> turn(call("tap"))
+            2 -> turn(call("tap"), note(requireNotNull(ref)))
             3 -> turn(call("finish"))
             else -> error("Unexpected follow-up call")
         } }
         val events = loop(model, device).run(emptyList(), "Search", true).toList()
         assertTrue(events.toString(), events.last() is AgentEvent.Finished)
         assertEquals(3, model.inputs.size)
-        assertFalse("delegate" in model.offeredTools[1])
+        val taps = events.filterIsInstance<AgentEvent.Acting>()
+        assertEquals(2, taps.size)
+        // The sentence is about the first tap: the model wrote it before the second one ran.
+        val seen = events.filterIsInstance<AgentEvent.StepObserved>().single()
+        assertEquals(AgentEvent.StepObserved(taps.first().stepId!!, "A list of results appeared."), seen)
+        assertTrue(events.indexOf(seen) < events.indexOf(taps.last()))
+        assertEquals(2, device.calls.count { it.startsWith("tap(") })
+    }
+
+    @Test fun aNoteAfterFinishInTheSameResponseIsNotRead() = runTest {
+        val device = FakeDeviceController(listOf(screen("Search")))
+        val model = Script { n, ref -> when (n) {
+            1 -> turn(call("tap"))
+            2 -> turn(call("finish"), note(requireNotNull(ref)))
+            else -> error("Unexpected follow-up call")
+        } }
+        val events = loop(model, device).run(emptyList(), "Search", true).toList()
+        assertTrue(events.toString(), events.last() is AgentEvent.Finished)
+        assertEquals(2, model.inputs.size)
         assertTrue(events.none { it is AgentEvent.StepObserved })
         assertNotNull(events.filterIsInstance<AgentEvent.StepDetail>().last().uncertain)
     }
@@ -264,7 +520,7 @@ class StepDescriptionLoopTest {
         val device = FakeDeviceController(listOf(screen("Delete all files")))
         val model = Script { n, ref ->
             assertNull(ref)
-            if (n == 1) turn(call("tap")) else turn(call("finish", "invented", "The files were deleted."))
+            if (n == 1) turn(call("tap")) else turn(note("invented", "The files were deleted."), call("finish"))
         }
         val executor = ToolExecutor(device, FakeUserGate().apply { confirmResult = false })
         val events = AgentLoop(model, executor, SteeringQueue()).run(emptyList(), "Inspect files", true).toList()

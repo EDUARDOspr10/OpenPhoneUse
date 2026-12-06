@@ -80,17 +80,17 @@ class ToolSpecsPinTest {
     }
 
     @Test fun fullToolListIsPinned() {
-        val specs = full().modelSpecs
+        val specs = full().specs
         assertEquals(FULL_NAMES, specs.map { it.name })
         assertEquals(FULL_HASH, hash(specs))
     }
 
     @Test fun noToolTellsTheModelToWriteKorean() {
-        for (s in full().modelSpecs) assertFalse(s.name, "${s.description}${s.parameters}".contains("in Korean"))
+        for (s in full().specs) assertFalse(s.name, "${s.description}${s.parameters}".contains("in Korean"))
     }
 
     @Test fun bareToolListIsPinned() {
-        val specs = ToolExecutor(device(), FakeUserGate()).modelSpecs
+        val specs = ToolExecutor(device(), FakeUserGate()).specs
         assertEquals(BARE_NAMES, specs.map { it.name })
         assertEquals(BARE_HASH, hash(specs))
     }
@@ -100,7 +100,7 @@ class ToolSpecsPinTest {
             "tap", "long_press", "type_text", "scroll", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "list_apps",
             "screenshot", "wait", "batch", "delegate", "get_screen",
             "list_dir", "search_files", "file_info", "mkdir", "move_file", "move_files", "copy_file", "rename_file", "trash_files",
-            "ask_user", "hand_to_user", "open_route", "show_card", "finish", "update_plan",
+            "ask_user", "hand_to_user", "open_route", "show_card", "finish", "update_plan", "note_outcome",
         )
         val FULL_NAMES = listOf(
             "tap", "long_press", "type_text", "scroll", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "list_apps",
@@ -114,9 +114,10 @@ class ToolSpecsPinTest {
             "notifications_recent", "dismiss_notifications", "sms_search", "send_sms",
             "update_plan",
             "flashlight", "set_volume", "media_control", "device_status", "recent_calls", "add_contact",
+            "note_outcome",
             "mcp__notion__search",
         )
-        const val BARE_HASH = "48777b24eedcf998b407a34efb930f521aa2a62400b46d57423359da7adf1f78"
-        const val FULL_HASH = "033024873a59ac29c76fe3d0414526610c7765a970c97598b60c5df144cf44b7"
+        const val BARE_HASH = "3ea7c2151ba99916aad21db49559cc3795a5a99e401cecc8f89c4a4e5aae0c25"
+        const val FULL_HASH = "149cec427244b3f10eb95d116808e4e68ba6db5ed16dad0a8ff33876497140eb"
     }
 }
