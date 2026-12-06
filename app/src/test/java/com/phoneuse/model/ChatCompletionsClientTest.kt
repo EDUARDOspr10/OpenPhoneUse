@@ -127,6 +127,21 @@ class ChatCompletionsClientTest {
         assertFalse(bodyOf(server.takeRequest()).containsKey("reasoning_effort"))
     }
 
+    @Test fun anOllamaModelThatDoesNotSupportThinkingIsAskedAgainWithoutReasoningEffort() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(400)
+                .setBody("""{"error":{"message":"\"qwen3-coder\" does not support thinking"}}"""),
+        )
+        server.enqueue(sse("""{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}"""))
+
+        val turn = client("qwen3-coder-no-thinking-test")
+            .next("i", listOf(InputItem.UserText("go")), emptyList()) {}
+
+        assertEquals("ok", turn.text)
+        assertTrue(bodyOf(server.takeRequest()).containsKey("reasoning_effort"))
+        assertFalse(bodyOf(server.takeRequest()).containsKey("reasoning_effort"))
+    }
+
     @Test fun aBadKeyIsReportedAsTheProvidersKeyMessage() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"bad key"}"""))
         try {
