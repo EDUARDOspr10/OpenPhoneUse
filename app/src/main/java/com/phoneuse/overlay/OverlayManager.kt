@@ -86,6 +86,9 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
     private var movedFrom: Bounds? = null
     private var handoffWindows = HandoffWindows()
     private var handoffSize by mutableStateOf<IntSize?>(null)
+
+    /** The dock folded to one line (#18); kept across runs until the app process ends. */
+    private var dockCollapsed by mutableStateOf(false)
     private var passDepth = 0
     private var dockHideDepth = 0
     private var captureDepth = 0
@@ -176,6 +179,8 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
                     if (handoff != null && state.value.card == handoff) moveHandoff()
                 },
                 handoffSize = handoffSize,
+                collapsed = dockCollapsed,
+                onCollapse = { dockCollapsed = it },
             )
         }
         wm.addView(dockView, dp)

@@ -8,6 +8,7 @@ All notable changes to OpenPhoneUse are listed here, newest first. The format fo
 - A server that refuses the usage request in the stream (CLOVA Studio, SambaNova) is asked again without it instead of failing.
 - With Kimi, MiniMax and DeepSeek's thinking models, the model's reasoning goes back with its tool calls, which those servers require to continue a task.
 - The send confirmation shows the whole message with its line breaks. Before, it cut the text after 60 characters, so a long message could not be checked before it went out. A message over 2,000 characters says how much more there is. (#39)
+- The panel shown while the agent works can be folded to one line with the status and **Stop** (the arrow next to Stop), so the app underneath stays visible, in landscape above all. Tap the line to open it again. A confirmation or a question opens it by itself. (#18)
 - With Ollama, a model that does not support thinking now answers instead of failing: the request is sent again without the reasoning setting. (#48)
 
 ## [0.0.10] - 2026-12-03
