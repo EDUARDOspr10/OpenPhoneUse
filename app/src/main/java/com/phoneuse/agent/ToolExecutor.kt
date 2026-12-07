@@ -416,7 +416,7 @@ class ToolExecutor(
                 if (gated == Gate.DENIED) return null
                 if (args.bool("submit") == true && !userAuthorized(args, now, index, text) &&
                     gated != Gate.CONFIRMED_SEND && !isSearchField(node) &&
-                    !confirmOnScreen(now, RiskCategory.SEND, tr("Type and send: \"${preview(text, SEND_PREVIEW_CHARS)}\"", "입력 후 전송: \"${preview(text, SEND_PREVIEW_CHARS)}\""))
+                    !confirmOnScreen(now, RiskCategory.SEND, tr("Type and send: ", "입력 후 전송: ") + quotedSend(text))
                 ) {
                     return null
                 }
@@ -619,6 +619,20 @@ class ToolExecutor(
         return SEARCH_MARKERS.any { it in hay }
     }
 
+    /**
+     * What goes out, quoted for the confirmation card: the whole text with its line breaks, only the outer
+     * whitespace trimmed. The card is the last look before a send (#39), so nothing is cut short of
+     * [SEND_SHOWN_CHARS] code points, and past that the card says how many more there are.
+     */
+    private fun quotedSend(s: String): String {
+        val t = s.trim()
+        val count = t.codePointCount(0, t.length)
+        if (count <= SEND_SHOWN_CHARS) return "\"$t\""
+        val more = count - SEND_SHOWN_CHARS
+        return "\"" + t.substring(0, t.offsetByCodePoints(0, SEND_SHOWN_CHARS)) + "…\"" +
+            tr(" ($more more characters)", " (${more}자 더 있음)")
+    }
+
     /** Whitespace collapsed to single spaces, cut to [max] code points so emoji are never split. */
     private fun preview(s: String, max: Int): String {
         val t = s.replace(Regex("\\s+"), " ").trim()
@@ -798,7 +812,7 @@ class ToolExecutor(
     /** Describes one touched control under the confirmation card's effect. */
     private fun cardControl(tool: String, name: String, context: String?, typed: String?): String {
         val dialog = context?.let { " — \"${preview(it, CONTEXT_PREVIEW_CHARS)}\"" }.orEmpty()
-        val text = typed?.let { " — \"${preview(it, SEND_PREVIEW_CHARS)}\"" }.orEmpty()
+        val text = typed?.let { " — " + quotedSend(it) }.orEmpty()
         return "$tool: $name$dialog$text"
     }
 
@@ -1147,7 +1161,7 @@ class ToolExecutor(
                 "not operated: its screen is not read and taps, typing and scrolling in it are refused. Do not try " +
                 "other ways in. Finish now: tell the user this app protects its screen, so they need to do this " +
                 "part in the app themselves, and give them whatever else they asked for that you could do."
-        private const val SEND_PREVIEW_CHARS = 60
+        private const val SEND_SHOWN_CHARS = 2_000
         private const val CONTEXT_PREVIEW_CHARS = 80
         private const val LABEL_PREVIEW_CHARS = 120
         /** A field named as a password or PIN; "암호화폐" (crypto) is not one. */

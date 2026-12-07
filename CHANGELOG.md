@@ -4,6 +4,8 @@ All notable changes to OpenPhoneUse are listed here, newest first. The format fo
 
 ## [Unreleased]
 
+- The send confirmation shows the whole message with its line breaks. Before, it cut the text after 60 characters, so a long message could not be checked before it went out. A message over 2,000 characters says how much more there is. (#39)
+
 - With Ollama, a model that does not support thinking now answers instead of failing: the request is sent again without the reasoning setting. (#48)
 
 ## [0.0.10] - 2026-12-03
