@@ -220,7 +220,7 @@ OpenPhoneUse は次のモデルプロバイダーに対応しています。
 - **ChatGPT プラン：** ChatGPT でサインインし、契約プランの利用枠を使います（アプリ向けの OpenAI「Sign in with ChatGPT」）。アプリには、アカウントで使えるモデルが一覧表示されます。例：GPT-6.1 Terra、GPT-6.1 Sol、GPT-6 Astra。
 - **OpenAI API キー：** 同じモデルを、トークン単位の課金で使えます。
 - **Claude、Grok、Gemini：** 各プロバイダーの API キーを貼り付けます。
-- **Other（OpenAI 互換）：** OpenRouter、Groq、Mistral、Together、DeepSeek、Ollama、LM Studio から選ぶか、サーバーのベース URL を入力し、サーバーが示す一覧からモデルを選びます。ローカルサーバーはキーなしでも使えます。モデルはツール呼び出しに対応している必要があり、画像を読めないモデルの場合はモデルに送る画面内容をテキストのみにしてください。http はスマホ内のサーバー（localhost）だけで使え、それ以外は https が必要です。
+- **Other（OpenAI 互換）：** オンラインサービス（OpenRouter、Groq、Mistral、Together、DeepSeek、Cerebras、Fireworks、Kimi、Z.ai、Qwen、MiniMax、Hugging Face、NVIDIA、SambaNova、DeepInfra、Nebius、SiliconFlow、Cohere、Upstage、CLOVA Studio）またはスマホ上のサーバー（Ollama、LM Studio、vLLM、llama.cpp、Jan）から選ぶか、サーバーのベース URL を入力し、サーバーが示す一覧からモデルを選びます。ローカルサーバーはキーなしでも使えます。モデルはツール呼び出しに対応している必要があり、画像を読めないモデルの場合はモデルに送る画面内容をテキストのみにしてください。http はスマホ内のサーバー（localhost）だけで使え、それ以外は https が必要です。
 
 デフォルトでは GPT-6.1 Terra が高速モードで判断し、繰り返しの画面作業は軽いヘルパーモデルが担当します。モデル、推論レベル、高速モードはアプリで変更できます。高速モードは OpenAI API キーと ChatGPT プランで使えます。モデルやアカウントによっては拒否されることがあり、その場合アプリは高速モードを外してリクエストします。
 

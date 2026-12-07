@@ -220,7 +220,7 @@ OpenPhoneUse는 ChatGPT 요금제, OpenAI API 키, Claude, Grok, Gemini, 그리�
 - **ChatGPT 요금제:** ChatGPT로 로그인해서 쓰고 있는 요금제의 사용량을 씁니다(앱을 위한 OpenAI "Sign in with ChatGPT"). 계정에서 제공하는 모델이 앱에 나열되며, GPT-6.1 Terra, GPT-6.1 Sol, GPT-6 Astra 등이 있습니다.
 - **OpenAI API 키:** 같은 모델을 토큰 단위로 과금해서 씁니다.
 - **Claude, Grok, Gemini:** 해당 제공자의 API 키를 붙여 넣습니다.
-- **기타 (OpenAI 호환):** OpenRouter, Groq, Mistral, Together, DeepSeek, Ollama, LM Studio 중에서 고르거나 서버 주소를 직접 넣고, 서버가 보여 주는 목록에서 모델을 고릅니다. 로컬 서버는 키가 없어도 됩니다. 모델이 도구 호출을 지원해야 하고, 이미지를 못 읽는 모델이면 모델에 보내는 화면 내용을 텍스트만으로 바꿔 주세요. http 주소는 폰 안의 서버(localhost)만 쓸 수 있고, 그 밖의 서버는 https여야 합니다.
+- **기타 (OpenAI 호환):** 온라인 서비스(OpenRouter, Groq, Mistral, Together, DeepSeek, Cerebras, Fireworks, Kimi, Z.ai, Qwen, MiniMax, Hugging Face, NVIDIA, SambaNova, DeepInfra, Nebius, SiliconFlow, Cohere, Upstage, CLOVA Studio)나 폰에서 실행하는 서버(Ollama, LM Studio, vLLM, llama.cpp, Jan) 중에서 고르거나 서버 주소를 직접 넣고, 서버가 보여 주는 목록에서 모델을 고릅니다. 로컬 서버는 키가 없어도 됩니다. 모델이 도구 호출을 지원해야 하고, 이미지를 못 읽는 모델이면 모델에 보내는 화면 내용을 텍스트만으로 바꿔 주세요. http 주소는 폰 안의 서버(localhost)만 쓸 수 있고, 그 밖의 서버는 https여야 합니다.
 
 기본값은 GPT-6.1 Terra가 빠른 모드를 켜고 판단하고, 반복적인 화면 작업은 가벼운 도우미 모델이 맡는 구성입니다. 모델, 추론 강도, 빠른 모드는 앱에서 바꿀 수 있습니다. 빠른 모드는 OpenAI API 키와 ChatGPT 요금제에서 쓸 수 있습니다. 모델이나 계정에 따라 거부될 수 있는데, 그러면 앱이 빠른 모드를 빼고 요청합니다.
 
