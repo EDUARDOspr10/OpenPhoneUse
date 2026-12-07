@@ -104,7 +104,7 @@ attempt. `screenshot` remains a tool for a fresh look.
 
 | Provider | Sign-in | Client | Default model | Helper model |
 |---|---|---|---|---|
-| ChatGPT plan | `auth/PlanAuth`: OpenAI's "Sign in with ChatGPT" plan usage on `api.openai.com`. | `OpenAiResponsesClient` | `gpt-6.1-terra`, fast mode on | `gpt-6-luna` |
+| ChatGPT plan | `auth/PlanAuth`: OpenAI's "Sign in with ChatGPT" plan usage on `api.openai.com`. | `OpenAiResponsesClient` | `gpt-6.2-sol`, fast mode on | `gpt-6-luna` |
 | OpenAI API key | `auth/ApiKeyAuth` | `OpenAiResponsesClient` | same | same |
 | Claude | API key | `model/ClaudeClient`, on Anthropic's Java SDK | `claude-opus-5-5` | `claude-haiku-5-5` |
 | Grok, Gemini | API key | `model/ChatCompletionsClient` (their Chat Completions endpoints) | `grok-4`, `gemini-flash-latest` until you pick one | none |
@@ -113,7 +113,7 @@ attempt. `screenshot` remains a tool for a fresh look.
 - Hosted web search is offered for OpenAI and Claude, not for Grok or Gemini.
 - Keys are stored in `SecretBox`. Each provider keeps its own chosen model.
 
-## Terra + Luna helper
+## Sol + Luna helper
 
 `agent/Helper` runs the `delegate` tool. It works like this:
 

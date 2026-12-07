@@ -119,7 +119,7 @@
 5. **긴 작업은 계획표로.** `update_plan`으로 에이전트가 스스로 체크리스트를 만들고 진행하면서 표시합니다. 추론 내용은 단계 사이에 이어지고 오래된 화면은 한 줄 요약으로 줄어들기 때문에, 50단계짜리 작업에서도 목표를 놓치지 않습니다.
 6. **리서치.** 질문에는 제공자(OpenAI 또는 Claude)의 호스팅 웹 검색으로 답하고 답변 아래에 출처를 보여 줍니다. 페이지를 직접 읽거나 써야 할 때는 폰의 크롬을 열어 다른 앱처럼 읽습니다.
 
-모든 판단은 메인 모델(기본값은 빠른 모드를 켠 GPT-6.1 Terra)이 내립니다. 긴 목록을 스크롤하며 이름과 가격을 모으는 것 같은 반복 작업은 `delegate` 도구로 가벼운 도우미 모델에게 맡길 수 있고, 도우미도 똑같은 안전 검사를 거칩니다. 하네스 전체를 이 앱을 위해 Kotlin으로 직접 작성했으며 LangChain 같은 에이전트 프레임워크는 쓰지 않습니다. 자세한 내용은 **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**(영어)를 참고하세요.
+모든 판단은 메인 모델(기본값은 빠른 모드를 켠 GPT-6.2 Sol)이 내립니다. 긴 목록을 스크롤하며 이름과 가격을 모으는 것 같은 반복 작업은 `delegate` 도구로 가벼운 도우미 모델에게 맡길 수 있고, 도우미도 똑같은 안전 검사를 거칩니다. 하네스 전체를 이 앱을 위해 Kotlin으로 직접 작성했으며 LangChain 같은 에이전트 프레임워크는 쓰지 않습니다. 자세한 내용은 **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**(영어)를 참고하세요.
 
 ## 안전과 개인정보
 
@@ -217,12 +217,12 @@ OpenPhoneUse는 먼저 묻도록 만든 앱입니다. 결제와 보안 변경은
 
 ### 어떤 AI 모델을 쓰나요?
 OpenPhoneUse는 ChatGPT 요금제, OpenAI API 키, Claude, Grok, Gemini, 그리고 OpenAI 호환 서버의 모델을 쓸 수 있습니다.
-- **ChatGPT 요금제:** ChatGPT로 로그인해서 쓰고 있는 요금제의 사용량을 씁니다(앱을 위한 OpenAI "Sign in with ChatGPT"). 계정에서 제공하는 모델이 앱에 나열되며, GPT-6.1 Terra, GPT-6.1 Sol, GPT-6 Astra 등이 있습니다.
+- **ChatGPT 요금제:** ChatGPT로 로그인해서 쓰고 있는 요금제의 사용량을 씁니다(앱을 위한 OpenAI "Sign in with ChatGPT"). 계정에서 제공하는 모델이 앱에 나열되며, GPT-6.2 Sol, GPT-6.1 Terra, GPT-6 Astra 등이 있습니다.
 - **OpenAI API 키:** 같은 모델을 토큰 단위로 과금해서 씁니다.
 - **Claude, Grok, Gemini:** 해당 제공자의 API 키를 붙여 넣습니다.
 - **기타 (OpenAI 호환):** 온라인 서비스(OpenRouter, Groq, Mistral, Together, DeepSeek, Cerebras, Fireworks, Kimi, Z.ai, Qwen, MiniMax, Hugging Face, NVIDIA, SambaNova, DeepInfra, Nebius, SiliconFlow, Cohere, Upstage, CLOVA Studio)나 폰에서 실행하는 서버(Ollama, LM Studio, vLLM, llama.cpp, Jan) 중에서 고르거나 서버 주소를 직접 넣고, 서버가 보여 주는 목록에서 모델을 고릅니다. 로컬 서버는 키가 없어도 됩니다. 모델이 도구 호출을 지원해야 하고, 이미지를 못 읽는 모델이면 모델에 보내는 화면 내용을 텍스트만으로 바꿔 주세요. http 주소는 폰 안의 서버(localhost)만 쓸 수 있고, 그 밖의 서버는 https여야 합니다.
 
-기본값은 GPT-6.1 Terra가 빠른 모드를 켜고 판단하고, 반복적인 화면 작업은 가벼운 도우미 모델이 맡는 구성입니다. 모델, 추론 강도, 빠른 모드는 앱에서 바꿀 수 있습니다. 빠른 모드는 OpenAI API 키와 ChatGPT 요금제에서 쓸 수 있습니다. 모델이나 계정에 따라 거부될 수 있는데, 그러면 앱이 빠른 모드를 빼고 요청합니다.
+기본값은 GPT-6.2 Sol이 빠른 모드를 켜고 판단하고, 반복적인 화면 작업은 가벼운 도우미 모델이 맡는 구성입니다. 모델, 추론 강도, 빠른 모드는 앱에서 바꿀 수 있습니다. 빠른 모드는 OpenAI API 키와 ChatGPT 요금제에서 쓸 수 있습니다. 모델이나 계정에 따라 거부될 수 있는데, 그러면 앱이 빠른 모드를 빼고 요청합니다.
 
 ### 얼마나 빠른가요?
 OpenPhoneUse는 31개 과제 벤치마크에서 GPT-6.1 Terra와 빠른 모드로 과제당 중앙값 42초, 전체 45분이 걸렸습니다. 가장 빨리 끝난 과제(사실 확인 질문)는 9초였고, 설정 과제는 27초에서 156초, 리서치 과제는 9초에서 61초 걸렸습니다. 가장 오래 걸린 과제는 2048 게임으로 약 12분이었습니다.

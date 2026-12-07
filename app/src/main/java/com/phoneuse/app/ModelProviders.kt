@@ -61,7 +61,7 @@ object ModelProviders {
 
     /** [defaultModel], or the newer one of its family the provider's own list showed last (see [ModelUpgrade]). */
     fun defaultModel(prefs: Preferences, mode: AuthMode): String =
-        prefs[autoPref(mode)]?.takeIf { it.isNotBlank() } ?: defaultModel(mode)
+        prefs[autoPref(mode)]?.takeIf { upgradesFrom(defaultModel(mode), it) } ?: defaultModel(mode)
 
     /** The quick model for the helper, routines and side calls; null = the chosen model (no reliable light id). */
     fun lightModel(mode: AuthMode): String? = when (mode) {
@@ -72,7 +72,14 @@ object ModelProviders {
 
     /** [lightModel], or the newer one of its family the provider's own list showed last. */
     fun lightModel(prefs: Preferences, mode: AuthMode): String? =
-        lightModel(mode)?.let { prefs[autoLightPref(mode)]?.takeIf { id -> id.isNotBlank() } ?: it }
+        lightModel(mode)?.let { base -> prefs[autoLightPref(mode)]?.takeIf { upgradesFrom(base, it) } ?: base }
+
+    /**
+     * A saved upgrade counts only while it is a newer model of [base]'s family: when a new version moves the default
+     * to another family (Terra to Sol), an upgrade an older version saved for the old one is left behind.
+     */
+    private fun upgradesFrom(base: String, saved: String): Boolean =
+        saved.isNotBlank() && ModelUpgrade.newest(base, listOf(saved)) == saved
 
     /** The newest default and light model [listed] holds for [mode]; null where nothing is newer than the built-in. */
     fun upgrades(mode: AuthMode, listed: List<String>): Pair<String?, String?> =

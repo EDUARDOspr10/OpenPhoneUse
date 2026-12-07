@@ -127,7 +127,7 @@
 5. **用计划清单管理长任务。** 智能体通过 `update_plan` 记录任务清单，并随着进度逐项勾选。模型的推理会在各步骤之间延续，较早的屏幕信息则压缩为单行摘要，帮助它在长达 50 步的任务中保持目标不变。
 6. **网络调研。** 对于知识查询，应用使用模型提供商（OpenAI 或 Claude）托管的网络搜索功能，并在回答下方列出来源。如果需要阅读或操作网页，智能体会在手机上打开 Chrome，像操作其他应用一样浏览。
 
-所有决策都由主模型作出（默认使用开启快速模式的 GPT-6.1 Terra）。滚动长列表、收集名称和价格等重复性工作，可以通过 `delegate` 工具交给更轻量的辅助模型；辅助模型同样需要通过全部安全检查。整个智能体框架均使用 Kotlin 为本项目专门编写，不依赖 LangChain 或其他智能体框架。详见 [**docs/ARCHITECTURE.md**](docs/ARCHITECTURE.md)（英文）。
+所有决策都由主模型作出（默认使用开启快速模式的 GPT-6.2 Sol）。滚动长列表、收集名称和价格等重复性工作，可以通过 `delegate` 工具交给更轻量的辅助模型；辅助模型同样需要通过全部安全检查。整个智能体框架均使用 Kotlin 为本项目专门编写，不依赖 LangChain 或其他智能体框架。详见 [**docs/ARCHITECTURE.md**](docs/ARCHITECTURE.md)（英文）。
 
 ## 安全与隐私
 
@@ -233,12 +233,12 @@ OpenPhoneUse 的安全设计以“先确认、再执行”为原则：付款及�
 
 OpenPhoneUse 支持 ChatGPT 套餐、OpenAI API、Claude、Grok、Gemini，以及兼容 OpenAI API 的其他服务。
 
-- **ChatGPT 套餐：** 通过 ChatGPT 登录并使用套餐额度（OpenAI 面向应用提供的“Sign in with ChatGPT”功能）。应用会列出你的账户可用的模型，例如 GPT-6.1 Terra、GPT-6.1 Sol 和 GPT-6 Astra。
+- **ChatGPT 套餐：** 通过 ChatGPT 登录并使用套餐额度（OpenAI 面向应用提供的“Sign in with ChatGPT”功能）。应用会列出你的账户可用的模型，例如 GPT-6.2 Sol、GPT-6.1 Terra 和 GPT-6 Astra。
 - **OpenAI API 密钥：** 支持相同的模型，按 token 用量计费。
 - **Claude、Grok 或 Gemini：** 填写对应提供商的 API 密钥。
 - **Other（兼容 OpenAI API）：** 可选择在线服务（OpenRouter、Groq、Mistral、Together、DeepSeek、Cerebras、Fireworks、Kimi、Z.ai、Qwen、MiniMax、Hugging Face、NVIDIA、SambaNova、DeepInfra、Nebius、SiliconFlow、Cohere、Upstage、CLOVA Studio）或在手机上运行的服务（Ollama、LM Studio、vLLM、llama.cpp、Jan），也可以填写其他兼容服务的基础 URL，再从服务器提供的列表中选择模型。本地服务可能无需 API 密钥。模型必须支持工具调用；不支持图像输入的模型，需要将发送给模型的屏幕内容设置为“仅文本”。只有运行在手机本机（localhost）的服务才能使用明文 HTTP，其他服务器必须使用 HTTPS。
 
-默认使用开启快速模式的 GPT-6.1 Terra 进行决策，重复性的屏幕操作则交给更轻量的辅助模型。你可以在应用中调整模型、推理强度和快速模式。ChatGPT 套餐和 OpenAI API 密钥均支持快速模式；部分模型或账户可能拒绝该选项，这时应用会在请求中去掉它。
+默认使用开启快速模式的 GPT-6.2 Sol 进行决策，重复性的屏幕操作则交给更轻量的辅助模型。你可以在应用中调整模型、推理强度和快速模式。ChatGPT 套餐和 OpenAI API 密钥均支持快速模式；部分模型或账户可能拒绝该选项，这时应用会在请求中去掉它。
 
 ### 速度有多快？
 
