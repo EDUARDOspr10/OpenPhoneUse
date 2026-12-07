@@ -236,7 +236,7 @@ OpenPhoneUse 支持 ChatGPT 套餐、OpenAI API、Claude、Grok、Gemini，以�
 - **ChatGPT 套餐：** 通过 ChatGPT 登录并使用套餐额度（OpenAI 面向应用提供的“Sign in with ChatGPT”功能）。应用会列出你的账户可用的模型，例如 GPT-6.1 Terra、GPT-6.1 Sol 和 GPT-6 Astra。
 - **OpenAI API 密钥：** 支持相同的模型，按 token 用量计费。
 - **Claude、Grok 或 Gemini：** 填写对应提供商的 API 密钥。
-- **Other（兼容 OpenAI API）：** 可选择 OpenRouter、Groq、Mistral、Together、DeepSeek、Ollama 或 LM Studio，也可以填写其他兼容服务的基础 URL，再从服务器提供的列表中选择模型。本地服务可能无需 API 密钥。模型必须支持工具调用；不支持图像输入的模型，需要将发送给模型的屏幕内容设置为“仅文本”。只有运行在手机本机（localhost）的服务才能使用明文 HTTP，其他服务器必须使用 HTTPS。
+- **Other（兼容 OpenAI API）：** 可选择在线服务（OpenRouter、Groq、Mistral、Together、DeepSeek、Cerebras、Fireworks、Kimi、Z.ai、Qwen、MiniMax、Hugging Face、NVIDIA、SambaNova、DeepInfra、Nebius、SiliconFlow、Cohere、Upstage、CLOVA Studio）或在手机上运行的服务（Ollama、LM Studio、vLLM、llama.cpp、Jan），也可以填写其他兼容服务的基础 URL，再从服务器提供的列表中选择模型。本地服务可能无需 API 密钥。模型必须支持工具调用；不支持图像输入的模型，需要将发送给模型的屏幕内容设置为“仅文本”。只有运行在手机本机（localhost）的服务才能使用明文 HTTP，其他服务器必须使用 HTTPS。
 
 默认使用开启快速模式的 GPT-6.1 Terra 进行决策，重复性的屏幕操作则交给更轻量的辅助模型。你可以在应用中调整模型、推理强度和快速模式。ChatGPT 套餐和 OpenAI API 密钥均支持快速模式；部分模型或账户可能拒绝该选项，这时应用会在请求中去掉它。
 

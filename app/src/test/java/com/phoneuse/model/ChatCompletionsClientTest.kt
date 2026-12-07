@@ -118,6 +118,69 @@ class ChatCompletionsClientTest {
         assertEquals("SIG", sent["extra_content"]!!.jsonObject["google"]!!.jsonObject["thought_signature"]!!.jsonPrimitive.content)
     }
 
+    // Kimi, MiniMax and DeepSeek's thinking modes refuse a tool round trip whose assistant message lacks its reasoning.
+    @Test fun reasoningContentGoesBackWithItsToolCalls() = runBlocking {
+        server.enqueue(
+            sse(
+                """{"choices":[{"delta":{"reasoning_content":"Look for "}}]}""",
+                """{"choices":[{"delta":{"reasoning_content":"the button."}}]}""",
+                """{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"k1","function":{"name":"tap","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}""",
+            ),
+        )
+        val c = client("kimi-test")
+        val call = c.next("i", listOf(InputItem.UserText("go")), listOf(tool)) {}.calls.single()
+        server.takeRequest()
+        server.enqueue(sse("""{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}"""))
+        c.next("i", listOf(InputItem.UserText("go"), call, InputItem.FunctionOutput("k1", "OK")), listOf(tool)) {}
+        val assistant = bodyOf(server.takeRequest())["messages"]!!.jsonArray[2].jsonObject
+        assertEquals("Look for the button.", assistant["reasoning_content"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun aProviderWithoutReasoningContentGetsNone() = runBlocking {
+        server.enqueue(sse("""{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"p1","function":{"name":"tap","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"""))
+        val c = client()
+        val call = c.next("i", listOf(InputItem.UserText("go")), listOf(tool)) {}.calls.single()
+        server.takeRequest()
+        server.enqueue(sse("""{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}"""))
+        c.next("i", listOf(InputItem.UserText("go"), call, InputItem.FunctionOutput("p1", "OK")), listOf(tool)) {}
+        assertFalse(bodyOf(server.takeRequest())["messages"]!!.jsonArray[2].jsonObject.containsKey("reasoning_content"))
+    }
+
+    // CLOVA Studio takes no stream_options, and SambaNova answers 400 to a parameter it does not know.
+    @Test fun aServerThatRejectsStreamOptionsIsAskedAgainWithoutThem() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":{"message":"Unsupported parameter: 'stream_options'"}}"""))
+        server.enqueue(sse("""{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}"""))
+        server.enqueue(sse("""{"choices":[{"delta":{"content":"again"},"finish_reason":"stop"}]}"""))
+        val c = client("no-usage-model")
+        assertEquals("ok", c.next("i", listOf(InputItem.UserText("go")), emptyList()) {}.text)
+        assertTrue(bodyOf(server.takeRequest()).containsKey("stream_options"))
+        assertFalse(bodyOf(server.takeRequest()).containsKey("stream_options"))
+        // The server is remembered: the next request leaves them out from the start.
+        assertEquals("again", c.next("i", listOf(InputItem.UserText("go")), emptyList()) {}.text)
+        assertFalse(bodyOf(server.takeRequest()).containsKey("stream_options"))
+    }
+
+    @Test fun aRefusalThatNamesBothDropsBoth() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":{"message":"Unknown fields: stream_options, reasoning_effort"}}"""))
+        server.enqueue(sse("""{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}"""))
+        assertEquals("ok", client("strict-model").next("i", listOf(InputItem.UserText("go")), emptyList()) {}.text)
+        server.takeRequest()
+        val retried = bodyOf(server.takeRequest())
+        assertFalse(retried.containsKey("stream_options"))
+        assertFalse(retried.containsKey("reasoning_effort"))
+    }
+
+    @Test fun aBadRequestForAnotherReasonIsNotRetried() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":{"message":"messages: too long"}}"""))
+        try {
+            client("plain-model").next("i", listOf(InputItem.UserText("go")), emptyList()) {}
+            fail("expected ModelException")
+        } catch (e: ModelException) {
+            assertEquals(400, e.status)
+        }
+        assertEquals(1, server.requestCount)
+    }
+
     @Test fun aModelThatRejectsReasoningEffortIsAskedAgainWithoutIt() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":{"message":"Unknown parameter: reasoning_effort"}}"""))
         server.enqueue(sse("""{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}"""))

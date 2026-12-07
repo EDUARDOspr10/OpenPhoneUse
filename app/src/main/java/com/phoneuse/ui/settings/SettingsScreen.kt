@@ -902,30 +902,34 @@ private fun CompatibleServerFields(settings: SettingsStore, account: AccountInfo
         Text(tr("OpenAI-compatible API", "OpenAI 호환 API"), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = c.text)
         Text(
             tr(
-                "Any server with an OpenAI-style API: OpenRouter, Groq, Ollama on this phone and more. The model must support tool calling. If it can't read images, set what is sent to the model to text only.",
-                "OpenRouter, Groq, 이 폰의 Ollama처럼 OpenAI 방식 API를 쓰는 곳이면 연결할 수 있어요. 모델이 도구 호출을 지원해야 해요. 이미지를 못 읽는 모델이면 '모델에 보내는 화면 내용'을 텍스트만으로 바꿔 주세요.",
+                "Any server with an OpenAI-style API: pick one below or enter its address. The model must support tool calling. If it can't read images, set what is sent to the model to text only.",
+                "OpenAI 방식 API를 쓰는 곳이면 연결할 수 있어요. 아래에서 고르거나 주소를 넣어 주세요. 모델이 도구 호출을 지원해야 해요. 이미지를 못 읽는 모델이면 '모델에 보내는 화면 내용'을 텍스트만으로 바꿔 주세요.",
             ),
             fontSize = 12.5.sp, lineHeight = 18.sp, color = c.textSub,
         )
     }
-    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (p in com.phoneuse.app.CompatibleEndpoints.PRESETS) {
-            val on = p == preset
-            val chipShape = RoundedCornerShape(10.dp)
-            Text(
-                p.name,
-                Modifier
-                    .clip(chipShape)
-                    .background(if (on) c.accentSoft else androidx.compose.ui.graphics.Color.Transparent)
-                    .border(1.dp, if (on) c.accentBorder else c.inputBorder, chipShape)
-                    .clickable(role = Role.Button) {
-                        urlText = p.baseUrl
-                        saved = false
-                        urlError = null
-                    }
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                fontSize = 13.5.sp, color = if (on) c.accentText else c.text2,
-            )
+    val (hosted, onPhone) = com.phoneuse.app.CompatibleEndpoints.PRESETS.partition { it.needsKey }
+    for ((title, group) in listOf(tr("Online services", "온라인 서비스") to hosted, tr("On this phone", "이 폰에서 실행") to onPhone)) {
+        Text(title, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = c.textSub)
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (p in group) {
+                val on = p == preset
+                val chipShape = RoundedCornerShape(10.dp)
+                Text(
+                    p.name,
+                    Modifier
+                        .clip(chipShape)
+                        .background(if (on) c.accentSoft else androidx.compose.ui.graphics.Color.Transparent)
+                        .border(1.dp, if (on) c.accentBorder else c.inputBorder, chipShape)
+                        .clickable(role = Role.Button) {
+                            urlText = p.baseUrl
+                            saved = false
+                            urlError = null
+                        }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    fontSize = 13.5.sp, color = if (on) c.accentText else c.text2,
+                )
+            }
         }
     }
     CompatibleField(urlText, { urlText = it; saved = false; urlError = null }, "https://…/v1", secret = false)
