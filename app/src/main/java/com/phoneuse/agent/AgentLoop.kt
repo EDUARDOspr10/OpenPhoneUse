@@ -211,10 +211,11 @@ class AgentLoop(
             }
             input += item
         }
-        // Where the run has been: a revisited screen says so (facts for the model to judge, no rules).
+        // Where the run has been: a revisited screen says so, and the same step going round in a loop is named,
+        // then refused (see ScreenJournal).
         val journal = ScreenJournal()
-        fun annotate(output: String, step: Int, action: String, screen: CompressedScreen?): String {
-            val seen = screen?.let { journal.revisit(step, action, it) } ?: return output
+        fun annotate(output: String, step: Int, action: String, screen: CompressedScreen?, from: CompressedScreen? = null): String {
+            val seen = screen?.let { journal.revisit(step, action, it, from) } ?: return output
             return ScreenJournal.withNote(output, seen)
         }
         // The latest screen the model has seen; null until it has seen one.
@@ -390,6 +391,14 @@ class AgentLoop(
                 // finish is reported once, by the Finished event below; a card shows itself.
                 val description = describe(call, current)
                 val tipDescription = if (Lang.korean) description else describe(call, current, korean = true)
+                // The same step on the same screen that already went round twice is not run a third time.
+                if (call.name in LOOP_GUARDED) {
+                    journal.loopRefusal(description, current)?.let { refusal ->
+                        input += call
+                        addOutput(InputItem.FunctionOutput(call.callId, refusal), null)
+                        continue
+                    }
+                }
                 if (call.name !in QUIET_TOOLS) emit(AgentEvent.Acting(description))
 
                 val screenBefore = current
@@ -415,7 +424,8 @@ class AgentLoop(
                 val overridden = result.finishedSummary != null && !steering.closeIfEmpty()
                 val output = if (overridden) NOT_FINISHED else result.output
                 input += call
-                addOutput(InputItem.FunctionOutput(call.callId, annotate(output, step, description, result.screen)), result.screen)
+                val from = screenBefore.takeIf { call.name in LOOP_GUARDED }
+                addOutput(InputItem.FunctionOutput(call.callId, annotate(output, step, description, result.screen, from)), result.screen)
                 result.screenshot?.let { addImage(input, it) }
                 result.screen?.let { current = it }
                 result.card?.let { emit(AgentEvent.Card(it)) }
@@ -753,6 +763,12 @@ class AgentLoop(
 
         /** Actions that make up an app tip: the ones that change the screen. */
         val TIP_ACTIONS = setOf("tap", "long_press", "type_text", "scroll", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "batch")
+
+        /**
+         * Steps the loop check covers: single phone actions. A batch's description says too little to tell two
+         * batches apart, and waiting or reading the screen again may rightly repeat.
+         */
+        val LOOP_GUARDED = TIP_ACTIONS - "batch"
 
         /** Actions that work inside an app, as opposed to only opening one. */
         val WORK_TOOLS = TIP_ACTIONS - setOf("open_app", "open_uri") + "delegate"

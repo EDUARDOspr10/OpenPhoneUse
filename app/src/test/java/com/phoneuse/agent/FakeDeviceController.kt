@@ -47,6 +47,15 @@ class FakeDeviceController(snapshots: List<ScreenSnapshot> = emptyList()) : Devi
         return screenshotResult
     }
 
+    /** What an accessibility click reports; false (the default) makes every tap a real touch. */
+    var clickWorks = false
+
+    override suspend fun click(node: UiNode, long: Boolean): Boolean {
+        if (!clickWorks) return false
+        record("click(${node.text})")
+        return true
+    }
+
     override suspend fun tap(x: Int, y: Int): Boolean {
         record("tap($x,$y)")
         throwOnTap?.let { throw it }

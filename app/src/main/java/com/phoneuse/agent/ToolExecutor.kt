@@ -353,7 +353,21 @@ class ToolExecutor(
                 in BATCH_TOOLS -> {
                     // The settle compares against the live screen the step acted on, when it read one.
                     val result = runStep(name, args, current) ?: return cancelled()
-                    settled(result, name, actedOn ?: current)
+                    val clickedAt = clickFallback
+                    val baseline = actedOn ?: current
+                    var settled = settled(result, name, baseline)
+                    if (unchanged(settled, baseline)) {
+                        // An app may report a click as done and do nothing: touch the same spot for real, once. A slow
+                        // app may still answer after the quick settle, so it looks once more before touching.
+                        if (clickedAt != null) {
+                            settled = settled(result, baseline = baseline)
+                            if (unchanged(settled, baseline) && device.tap(clickedAt.first, clickedAt.second)) {
+                                settled = settled(result, name, baseline)
+                            }
+                        }
+                        if (unchanged(settled, baseline)) settled = settled.copy(output = NO_CHANGE_HEAD.replace("%s", result) + settled.output.removePrefix(result))
+                    }
+                    settled
                 }
                 // delegate is AgentLoop's (its helper model); it never reaches the executor while offered.
                 else -> error("unknown tool $name")
@@ -368,6 +382,18 @@ class ToolExecutor(
      * the step compares against it.
      */
     private var actedOn: CompressedScreen? = null
+
+    /**
+     * Where the last step clicked an element through accessibility without a real touch, when nothing had to be
+     * confirmed for it; null otherwise. A click the app reports as done but ignores is touched here once more.
+     */
+    private var clickFallback: Pair<Int, Int>? = null
+
+    /** True when [result] shows exactly the screen [baseline] showed: not even a number moved. */
+    private fun unchanged(result: ToolResult, baseline: CompressedScreen?): Boolean {
+        val after = result.screen ?: return false
+        return baseline != null && ScreenJournal.exactPrint(after) == ScreenJournal.exactPrint(baseline)
+    }
 
     /** The live screen: [live] when the caller just read it (batch steps after the first), else read now. */
     private suspend fun liveScreen(live: CompressedScreen?): CompressedScreen =
@@ -385,6 +411,7 @@ class ToolExecutor(
         live: CompressedScreen? = null,
     ): String? {
         actedOn = null
+        clickFallback = null
         when (tool) {
             "tap", "long_press" -> {
                 val seen = need(screenOrNull)
@@ -392,11 +419,14 @@ class ToolExecutor(
                 val t = liveTarget(args, seen, now)
                 // A point, or an element with no label, is also judged by what is around it.
                 val judgeAround = args.int("index") == null || t.index?.let { now.fullLabels[it] }.isNullOrBlank()
-                if (allowed(tool, t.index, now, args, if (judgeAround) t.x to t.y else null) == Gate.DENIED) return null
+                val gate = allowed(tool, t.index, now, args, if (judgeAround) t.x to t.y else null)
+                if (gate == Gate.DENIED) return null
                 // An element is clicked as itself first (works under the touch blocker); a point, or an element
                 // that cannot be clicked that way, gets a real touch.
                 val long = tool == "long_press"
                 val clicked = t.index?.let { now.elements[it] }?.let { device.click(it, long) } == true
+                // Never a second touch on something the user confirmed: that could send or pay twice.
+                if (clicked && !long && gate == Gate.PASSED) clickFallback = t.x to t.y
                 val ok = clicked || if (long) device.longPress(t.x, t.y) else device.tap(t.x, t.y)
                 if (!ok) throw StepFail("$tool failed")
             }
@@ -1301,6 +1331,9 @@ class ToolExecutor(
         }
 
         private fun squash(t: String) = t.lowercase().replace(Regex("\\s+"), "")
+
+        /** The first line of a step's result when the screen did not change; %s is the usual line ("OK"). */
+        private const val NO_CHANGE_HEAD = "%s (no visible change)"
 
         private val BATCH_TOOLS = setOf(
             "tap", "long_press", "type_text", "scroll", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "wait",

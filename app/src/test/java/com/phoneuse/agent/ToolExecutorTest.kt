@@ -63,6 +63,39 @@ class ToolExecutorTest {
         assertNotNull(r.screenshot)
     }
 
+    // An app can report a click as done and do nothing; the model was told OK and gave up on the right element.
+    @Test fun aClickThatChangesNothingIsTriedOnceAsARealTouch() = runTest {
+        val (dev, _, ex) = setup(base)
+        dev.clickWorks = true
+        val r = ex.execute(call("tap", """{"index":1}"""), screenOf(base))
+        assertTrue(dev.calls.contains("click(A)"))
+        assertEquals(1, dev.calls.count { it == "tap(200,130)" })
+        assertTrue(r.output, r.output.startsWith("OK (no visible change)\n\n# Screen\n"))
+    }
+
+    @Test fun aClickThatWorksIsNotTouchedAgain() = runTest {
+        val (dev, _, ex) = setup(base, snap("X", "Y", "Z"))
+        dev.clickWorks = true
+        val r = ex.execute(call("tap", """{"index":1}"""), screenOf(base))
+        assertTrue(dev.calls.none { it.startsWith("tap(") })
+        assertTrue(r.output.startsWith("OK\n\n# Screen\n"))
+    }
+
+    @Test fun aClickThatOnlyChangesANumberCountsAsAChange() = runTest {
+        val (dev, _, ex) = setup(snap("수량", "1", "+"), snap("수량", "2", "+"))
+        dev.clickWorks = true
+        val r = ex.execute(call("tap", """{"index":3}"""), screenOf(snap("수량", "1", "+")))
+        assertTrue(dev.calls.none { it.startsWith("tap(") })
+        assertTrue(r.output, r.output.startsWith("OK\n\n# Screen\n"))
+    }
+
+    @Test fun aRealTouchThatChangesNothingSaysSoWithoutRepeating() = runTest {
+        val (dev, _, ex) = setup(base)
+        val r = ex.execute(call("tap", """{"index":1}"""), screenOf(base))
+        assertEquals(1, dev.calls.count { it.startsWith("tap(") })
+        assertTrue(r.output, r.output.startsWith("OK (no visible change)"))
+    }
+
     @Test fun tapUnknownIndexErrorsWithoutTapping() = runTest {
         val (dev, _, ex) = setup()
         val r = ex.execute(call("tap", """{"index":9}"""), screenOf(base))
