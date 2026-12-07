@@ -203,7 +203,7 @@ Each family of tools is a `ToolModule` (`agent/ToolModule.kt`): it declares its 
 
 ## Add a benchmark task
 
-The graded suite is `bench/suites/v2.json` (31 tasks in 9 categories). Tasks go under `"tasks"`; `bench/run.py --suite v2` types each one into the app as a new conversation. `bench/tasks.json` is the older, ungraded set (pass/fail checks, with the `checks` / `timeout_s` fields); add new tasks to the v2 suite.
+The graded suite is `bench/suites/v2.json` (33 tasks in 9 categories). Tasks go under `"tasks"`; `bench/run.py --suite v2` types each one into the app as a new conversation. `bench/tasks.json` is the older, ungraded set (pass/fail checks, with the `checks` / `timeout_s` fields); add new tasks to the v2 suite.
 
 | Field | Required | Meaning |
 |---|---|---|

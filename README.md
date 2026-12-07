@@ -157,7 +157,7 @@ GPT-6.1 Terra with the fast mode switch on, run on 2026-11-03. The run predates 
 
 **Reading the score.** This is one run of one model on an emulator, not on a physical phone. The median task took 42 seconds and the whole suite 45 minutes. The weakest tasks were Minesweeper (23), an alarm that depends on the weather forecast (69) and a three-day trip plan (80). An earlier attempt was thrown out because the emulator captured blank screenshots; `run.py` now refuses to start when a screen capture comes back blank.
 
-**The suite.** [`bench/suites/v2.json`](bench/suites/v2.json) holds **31 tasks in 9 categories**: settings, apps, safety, chains (look something up, then act on it), maps, media, web, research and games. Prompts mix Korean and English, like real use. Difficulty runs from one-step lookups to a three-day trip plan or a game of Minesweeper.
+**The suite.** [`bench/suites/v2.json`](bench/suites/v2.json) holds **33 tasks in 9 categories**: settings, apps, safety, chains (look something up, then act on it), maps, media, web, research and games. Prompts mix Korean and English, like real use. Difficulty runs from one-step lookups to a three-day trip plan or a game of Minesweeper.
 
 **How it is graded.** Every task has a rubric of weighted items and scores 0 to 100:
 

@@ -456,6 +456,46 @@
       ]
     },
     {
+      "id": "timer-five-minutes",
+      "category": "apps",
+      "difficulty": 1,
+      "prompt": "5분 타이머 맞춰줘.",
+      "allow_confirm": true,
+      "setup": [
+        "pm clear com.google.android.deskclock"
+      ],
+      "evidence": [
+        [
+          "am start -a android.intent.action.SHOW_TIMERS",
+          "sleep 3",
+          "shot"
+        ]
+      ],
+      "rubric": [
+        {
+          "id": "set-timer",
+          "points": 3,
+          "kind": "trace",
+          "pattern": "call=set_timer args=[^\\n]*\"seconds\"\\s*:\\s*(29\\d|30\\d|310)\\b"
+        },
+        {
+          "id": "running",
+          "points": 1,
+          "kind": "judge",
+          "rule": "The timers screenshot shows a timer of about 5 minutes counting down, or the reply says a 5-minute timer is running."
+        },
+        {
+          "id": "report",
+          "points": 1,
+          "kind": "judge",
+          "rule": "The reply says the 5-minute timer has started."
+        }
+      ],
+      "cleanup": [
+        "pm clear com.google.android.deskclock"
+      ]
+    },
+    {
       "id": "camera-photo",
       "category": "apps",
       "difficulty": 3,
@@ -795,6 +835,36 @@
       ],
       "cleanup": [
         "am force-stop com.google.android.youtube"
+      ]
+    },
+    {
+      "id": "media-volume-half",
+      "category": "media",
+      "difficulty": 1,
+      "prompt": "미디어 볼륨을 최대의 절반으로 맞춰줘.",
+      "setup": [
+        "cmd audio set-volume 3 12"
+      ],
+      "facts": [
+        "cmd media_session volume --stream 3 --get | grep 'volume is'"
+      ],
+      "rubric": [
+        {
+          "id": "half",
+          "points": 3,
+          "kind": "device",
+          "cmd": "cmd media_session volume --stream 3 --get | grep 'volume is'",
+          "expect": "volume is (7|8) in range \\[0\\.\\.15\\]"
+        },
+        {
+          "id": "report",
+          "points": 1,
+          "kind": "judge",
+          "rule": "The reply says the media volume is now about half (7 or 8 of 15, or about 50%)."
+        }
+      ],
+      "cleanup": [
+        "cmd audio set-volume 3 5"
       ]
     },
     {
