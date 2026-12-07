@@ -1229,6 +1229,15 @@ class ToolExecutorTest {
         assertTrue(dev.calls.none { it.startsWith("setText") })
     }
 
+    @Test fun aSendLabelledFieldShowsALongMessageWhole() = runTest {
+        val composer = fieldWith(hint = "Send a message")
+        val (_, gate, ex) = setup(composer)
+        gate.confirmResult = false
+        val text = "첫 줄입니다.\n" + "가".repeat(150) + "\n끝"
+        ex.execute(call("type_text", """{"index":1,"text":${kotlinx.serialization.json.JsonPrimitive(text)},"submit":true}"""), screenOf(composer))
+        assertTrue(gate.confirms.single().second, gate.confirms.single().second.contains(text))
+    }
+
     @Test fun aFieldNamedAsAPasswordIsRefusedEvenWhenNotFlagged() = runTest {
         for ((hint, viewId) in listOf("비밀번호" to null, null to "com.bank:id/pin_input", "Password" to null, "암호 입력" to null)) {
             val f = fieldWith(hint = hint, viewId = viewId)
@@ -1354,12 +1363,21 @@ class ToolExecutorTest {
         assertTrue(gate.confirms.isEmpty())
     }
 
-    @Test fun confirmTextCollapsesWhitespaceAndKeepsEmojiWhole() = runTest {
+    // #39: the card is the last look at what goes out, so it shows the whole message with its line breaks.
+    @Test fun confirmTextKeepsTheWholeMessageAndItsLineBreaks() = runTest {
         val (_, gate, ex) = setup(field)
         gate.confirmResult = false
-        val t = "😀".repeat(59) + "\n\n  a" + "b".repeat(20)
+        val t = "😀".repeat(59) + "\n\n  a" + "b".repeat(20) + "  "
         ex.execute(call("type_text", """{"index":1,"text":${kotlinx.serialization.json.JsonPrimitive(t)},"submit":true}"""), screenOf(field))
-        assertEquals("입력 후 전송: \"${"😀".repeat(59)}\"", gate.confirms[0].second)
+        assertEquals("입력 후 전송: \"${"😀".repeat(59)}\n\n  a${"b".repeat(20)}\"", gate.confirms[0].second)
+    }
+
+    @Test fun aVeryLongMessageSaysHowMuchTheCardLeavesOut() = runTest {
+        val (_, gate, ex) = setup(field)
+        gate.confirmResult = false
+        val t = "😀".repeat(2_000) + "가".repeat(5)
+        ex.execute(call("type_text", """{"index":1,"text":${kotlinx.serialization.json.JsonPrimitive(t)},"submit":true}"""), screenOf(field))
+        assertEquals("입력 후 전송: \"${"😀".repeat(2_000)}…\" (5자 더 있음)", gate.confirms[0].second)
     }
 
     @Test fun trashNullEntryIsRejectedAndLongPathKeepsTail() = runTest {
@@ -1379,7 +1397,7 @@ class ToolExecutorTest {
         val r = ex.execute(call("type_text", """{"index":1,"text":"$long","submit":true}"""), screenOf(field))
         assertEquals("CANCELLED by user", r.output)
         assertEquals(RiskCategory.SEND, gate.confirms[0].first)
-        assertEquals("입력 후 전송: \"${"가".repeat(60)}\"", gate.confirms[0].second)
+        assertEquals("입력 후 전송: \"$long\"", gate.confirms[0].second)
         assertTrue(dev.calls.none { it.startsWith("setText") })
     }
 

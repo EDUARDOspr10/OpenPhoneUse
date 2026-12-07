@@ -14,7 +14,7 @@
 
 **OpenPhoneUse is an open-source Android app that lets an AI agent operate your phone like a person: it reads the screen, then taps, types, scrolls and moves between apps, entirely on the phone with no PC, root, ADB or Shizuku.**
 
-<a href="https://github.com/joungminsung/openphoneuse/releases/latest/download/OpenPhoneUse.apk"><img src="https://img.shields.io/badge/Download_APK-Android_11%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Download the APK" height="44"></a>
+<a href="https://github.com/joungminsung/OpenPhoneUse/releases/latest/download/OpenPhoneUse.apk"><img src="https://img.shields.io/badge/Download_APK-Android_11%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Download the APK" height="44"></a>
 
 ![Platform](https://img.shields.io/badge/platform-Android%2011%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.4-7F52FF?logo=kotlin&logoColor=white)
@@ -23,8 +23,8 @@
 [![Benchmark](https://img.shields.io/badge/benchmark-94.5%2F100-orange)](#benchmark)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Website](https://img.shields.io/badge/website-joungminsung.github.io%2FOpenPhoneUse-ff5a2a)](https://joungminsung.github.io/OpenPhoneUse/)
-[![Downloads](https://img.shields.io/github/downloads/joungminsung/openphoneuse/total?label=downloads&color=3DDC84)](https://github.com/joungminsung/openphoneuse/releases)
-![Views](https://hits.sh/github.com/joungminsung/openphoneuse.svg?label=views&color=4c8bf5)
+[![Downloads](https://img.shields.io/github/downloads/joungminsung/openphoneuse/total?label=downloads&color=3DDC84)](https://github.com/joungminsung/OpenPhoneUse/releases)
+![Views](https://hits.sh/github.com/joungminsung/OpenPhoneUse.svg?label=views&color=4c8bf5)
 
 <a href="docs/media/film.mp4"><img src="docs/media/film-hero.gif" alt="Excerpt from the 46-second OpenPhoneUse film" width="800"></a>
 
@@ -47,7 +47,7 @@ Ask in plain language, for example *"Get my phone ready for bed: turn on dark mo
 
 **Benchmark: 94.5 / 100** on 31 graded tasks in 9 categories, with a median of 42 seconds per task (GPT-6.1 Terra with fast mode, on an Android emulator, 2026-11-03, one run on a build from before this release). [See how it is graded](#benchmark).
 
-**[Download the APK](https://github.com/joungminsung/openphoneuse/releases/latest/download/OpenPhoneUse.apk)** or read the [install steps](#install).
+**[Download the APK](https://github.com/joungminsung/OpenPhoneUse/releases/latest/download/OpenPhoneUse.apk)** or read the [install steps](#install).
 
 ## Demo
 
@@ -98,8 +98,8 @@ In apps that support two-finger gestures, the agent can pinch to zoom, adjust it
 
 <table>
 <tr>
-<td align="center" width="170"><a href="https://github.com/joungminsung/openphoneuse/releases/latest/download/OpenPhoneUse.apk"><img src="docs/media/download-qr.png" alt="QR code that downloads the APK" width="140"></a></td>
-<td><a href="https://github.com/joungminsung/openphoneuse/releases/latest/download/OpenPhoneUse.apk"><img src="https://img.shields.io/badge/Download_APK-Android_11%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Download the APK" height="44"></a><br><br><b>On your phone:</b> tap the button.<br><b>On a computer:</b> scan the code with your phone's camera.<br><br><sub>Always the latest version, about 70 MB. <a href="https://github.com/joungminsung/openphoneuse/releases">All versions and checksums</a>.</sub></td>
+<td align="center" width="170"><a href="https://github.com/joungminsung/OpenPhoneUse/releases/latest/download/OpenPhoneUse.apk"><img src="docs/media/download-qr.png" alt="QR code that downloads the APK" width="140"></a></td>
+<td><a href="https://github.com/joungminsung/OpenPhoneUse/releases/latest/download/OpenPhoneUse.apk"><img src="https://img.shields.io/badge/Download_APK-Android_11%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Download the APK" height="44"></a><br><br><b>On your phone:</b> tap the button.<br><b>On a computer:</b> scan the code with your phone's camera.<br><br><sub>Always the latest version, about 70 MB. <a href="https://github.com/joungminsung/OpenPhoneUse/releases">All versions and checksums</a>.</sub></td>
 </tr>
 </table>
 
@@ -121,7 +121,7 @@ Requirements: Android 11 or newer, and a ChatGPT account or an API key from one 
 5. **Keep a plan for long tasks.** With `update_plan` the agent writes its own checklist and marks steps as it goes. Its reasoning carries over between steps and old screens shrink to one-line digests, so a 50-step task keeps its goal in view.
 6. **Research.** Questions use the provider's hosted web search (OpenAI or Claude), with sources under the answer. When a page has to be read or used, the agent opens it in Chrome on the phone and reads it like any other app.
 
-The main model (GPT-6.1 Terra with fast mode by default) makes every decision. Repetitive work, such as scrolling a long list and collecting names and prices, can be handed to a lighter helper model through a `delegate` tool, and the helper goes through the same safety checks. The whole harness is written in Kotlin for this app; it does not use LangChain or another agent framework. More detail: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
+The main model (GPT-6.2 Sol with fast mode by default) makes every decision. Repetitive work, such as scrolling a long list and collecting names and prices, can be handed to a lighter helper model through a `delegate` tool, and the helper goes through the same safety checks. The whole harness is written in Kotlin for this app; it does not use LangChain or another agent framework. More detail: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 
 ## Safety and privacy
 
@@ -159,7 +159,7 @@ GPT-6.1 Terra with the fast mode switch on, run on 2026-11-03. The run predates 
 
 **Reading the score.** This is one run of one model on an emulator, not on a physical phone. The median task took 42 seconds and the whole suite 45 minutes. The weakest tasks were Minesweeper (23), an alarm that depends on the weather forecast (69) and a three-day trip plan (80). An earlier attempt was thrown out because the emulator captured blank screenshots; `run.py` now refuses to start when a screen capture comes back blank.
 
-**The suite.** [`bench/suites/v2.json`](bench/suites/v2.json) holds **31 tasks in 9 categories**: settings, apps, safety, chains (look something up, then act on it), maps, media, web, research and games. Prompts mix Korean and English, like real use. Difficulty runs from one-step lookups to a three-day trip plan or a game of Minesweeper.
+**The suite.** [`bench/suites/v2.json`](bench/suites/v2.json) holds **33 tasks in 9 categories** (the scored run below used the first 31; a timer task and a media volume task were added on 2026-12-07): settings, apps, safety, chains (look something up, then act on it), maps, media, web, research and games. Prompts mix Korean and English, like real use. Difficulty runs from one-step lookups to a three-day trip plan or a game of Minesweeper.
 
 **How it is graded.** Every task has a rubric of weighted items and scores 0 to 100:
 
@@ -218,12 +218,12 @@ It is built to ask first. Payments and security changes always show a confirmati
 No. It uses only Android's public AccessibilityService API, which you turn on yourself in Settings. (The benchmark runner uses adb from a PC to set up and grade tasks, but the app does not.)
 
 ### Which AI models does it support?
-- **ChatGPT plan:** sign in with ChatGPT and use your plan's usage (OpenAI's "Sign in with ChatGPT" for apps). The app lists the models your account offers, such as GPT-6.1 Terra, GPT-6.1 Sol and GPT-6 Astra.
+- **ChatGPT plan:** sign in with ChatGPT and use your plan's usage (OpenAI's "Sign in with ChatGPT" for apps). The app lists the models your account offers, such as GPT-6.2 Sol, GPT-6.1 Terra and GPT-6 Astra.
 - **OpenAI API key:** the same models, billed per token.
 - **Claude, Grok or Gemini:** paste that provider's API key.
-- **Other (OpenAI-compatible):** pick OpenRouter, Groq, Mistral, Together, DeepSeek, Ollama or LM Studio, or enter any server's base URL, then choose a model from the list it offers. A local server may need no key. The model must support tool calling; if it cannot read images, set what is sent to the model to text only. Plain http works only for a server on the phone itself (localhost); use https for anything else.
+- **Other (OpenAI-compatible):** pick a hosted service (OpenRouter, Groq, Mistral, Together, DeepSeek, Cerebras, Fireworks, Kimi, Z.ai, Qwen, MiniMax, Hugging Face, NVIDIA, SambaNova, DeepInfra, Nebius, SiliconFlow, Cohere, Upstage, CLOVA Studio) or a server on the phone (Ollama, LM Studio, vLLM, llama.cpp, Jan), or enter any server's base URL, then choose a model from the list it offers. A local server may need no key. The model must support tool calling; if it cannot read images, set what is sent to the model to text only. Plain http works only for a server on the phone itself (localhost); use https for anything else.
 
-By default GPT-6.1 Terra makes the decisions with fast mode on, and a lighter helper model does repetitive screen work. You can change the model, reasoning effort and fast mode in the app. Fast mode is available with an OpenAI API key and a ChatGPT plan. It may be refused for some models or accounts, and the app then leaves it out.
+By default GPT-6.2 Sol makes the decisions with fast mode on, and a lighter helper model does repetitive screen work. You can change the model, reasoning effort and fast mode in the app. Fast mode is available with an OpenAI API key and a ChatGPT plan. It may be refused for some models or accounts, and the app then leaves it out.
 
 ### How fast is it?
 On the 31-task benchmark the median task took 42 seconds and the whole suite 45 minutes with GPT-6.1 Terra and fast mode. The quickest task, a fact lookup, took 9 seconds. Settings tasks took 27 to 156 seconds and research tasks 9 to 61 seconds. The longest, a game of 2048, took about 12 minutes.
@@ -255,7 +255,7 @@ No. Install the APK from Releases or build it yourself.
 ## Build from source
 
 ```bash
-git clone https://github.com/joungminsung/openphoneuse.git
+git clone https://github.com/joungminsung/OpenPhoneUse.git
 cd openphoneuse
 ./gradlew testDebugUnitTest   # JVM unit tests, no device needed
 ./gradlew assembleDebug       # APK: app/build/outputs/apk/debug/app-debug.apk
@@ -289,7 +289,7 @@ If you use OpenPhoneUse in research or a product, please cite it ([CITATION.cff]
 @software{openphoneuse,
   author = {joungminsung},
   title  = {OpenPhoneUse: an open-source phone-use AI agent that runs on the Android phone itself},
-  url    = {https://github.com/joungminsung/openphoneuse},
+  url    = {https://github.com/joungminsung/OpenPhoneUse},
   year   = {2026},
   license = {MIT}
 }

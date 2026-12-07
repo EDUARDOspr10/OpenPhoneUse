@@ -41,6 +41,42 @@ class CompatibleEndpointsTest {
         for (p in CompatibleEndpoints.PRESETS) assertEquals(p.name, Parsed.Ok(p.baseUrl), CompatibleEndpoints.parse(p.baseUrl))
     }
 
+    @Test fun presetsAreDistinctAndOnlyLocalServersSkipTheKey() {
+        val presets = CompatibleEndpoints.PRESETS
+        assertEquals(presets.size, presets.map { it.name }.toSet().size)
+        assertEquals(presets.size, presets.map { it.baseUrl }.toSet().size)
+        for (p in presets) {
+            val local = p.baseUrl.startsWith("http://localhost:")
+            assertEquals(p.name, !local, p.needsKey)
+            if (!local) assertTrue(p.name, p.baseUrl.startsWith("https://"))
+        }
+    }
+
+    @Test fun theHostedAndLocalServersResearchedIn2026AreOffered() {
+        val byName = CompatibleEndpoints.PRESETS.associate { it.name to it.baseUrl }
+        val expected = mapOf(
+            "Cerebras" to "https://api.cerebras.ai/v1/",
+            "Fireworks" to "https://api.fireworks.ai/inference/v1/",
+            "Kimi" to "https://api.moonshot.ai/v1/",
+            "Z.ai (GLM)" to "https://api.z.ai/api/paas/v4/",
+            "Qwen" to "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/",
+            "MiniMax" to "https://api.minimax.io/v1/",
+            "Hugging Face" to "https://router.huggingface.co/v1/",
+            "NVIDIA" to "https://integrate.api.nvidia.com/v1/",
+            "SambaNova" to "https://api.sambanova.ai/v1/",
+            "DeepInfra" to "https://api.deepinfra.com/v1/openai/",
+            "Nebius" to "https://api.tokenfactory.nebius.com/v1/",
+            "Cohere" to "https://api.cohere.ai/compatibility/v1/",
+            "Upstage" to "https://api.upstage.ai/v1/",
+            "CLOVA Studio" to "https://clovastudio.stream.ntruss.com/v1/openai/",
+            "SiliconFlow" to "https://api.siliconflow.com/v1/",
+            "vLLM" to "http://localhost:8000/v1/",
+            "llama.cpp" to "http://localhost:8080/v1/",
+            "Jan" to "http://localhost:1337/v1/",
+        )
+        for ((name, url) in expected) assertEquals(name, url, byName[name])
+    }
+
     @Test fun theHostShownLeavesOutTheDefaultPort() {
         assertEquals("openrouter.ai", CompatibleEndpoints.displayHost("https://openrouter.ai/api/v1/"))
         assertEquals("localhost:11434", CompatibleEndpoints.displayHost("http://localhost:11434/v1/"))

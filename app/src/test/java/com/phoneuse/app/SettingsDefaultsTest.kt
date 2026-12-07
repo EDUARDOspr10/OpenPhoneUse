@@ -5,8 +5,8 @@ import org.junit.Test
 
 class SettingsDefaultsTest {
     @Test
-    fun defaultModelIsTerra() {
-        assertEquals("gpt-6.1-terra", SettingsStore.DEFAULT_MODEL)
+    fun defaultModelIsSol() {
+        assertEquals("gpt-6.2-sol", SettingsStore.DEFAULT_MODEL)
         assertEquals(SettingsStore.DEFAULT_MODEL, MODEL_PRESETS.first())
     }
 

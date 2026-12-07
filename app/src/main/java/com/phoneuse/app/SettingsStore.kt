@@ -60,7 +60,7 @@ data class QuietHours(val on: Boolean = true, val startMin: Int = 23 * 60, val e
     }
 }
 
-val MODEL_PRESETS = listOf("gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna", "gpt-5.6-terra")
+val MODEL_PRESETS = listOf("gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna", "gpt-5.6-terra")
 
 class SettingsStore internal constructor(
     private val store: DataStore<Preferences>,
@@ -427,7 +427,7 @@ class SettingsStore internal constructor(
     }
 
     companion object {
-        const val DEFAULT_MODEL = "gpt-6.1-terra"
+        const val DEFAULT_MODEL = "gpt-6.2-sol"
         const val DEFAULT_FAST_MODE = true
         /** "Ideas for this screen" until the user picks "Talk right away", which may open the microphone by itself. */
         val DEFAULT_ASSIST_ACTION: AssistAction = AssistAction.SUGGEST

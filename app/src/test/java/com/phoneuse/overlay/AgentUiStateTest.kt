@@ -20,6 +20,16 @@ class AgentUiStateTest {
         )
     }
 
+    // #18: a collapsed dock is one line; anything that needs the user brings the full panel back.
+    @Test
+    fun aCollapsedDockStaysSmallOnlyWhileNothingNeedsTheUser() {
+        assertEquals(true, compactDock(collapsed = true, card = null, sendRefused = false))
+        assertEquals(false, compactDock(collapsed = false, card = null, sendRefused = false))
+        assertEquals(false, compactDock(collapsed = true, card = DockCard.Confirm(RiskCategory.SEND, "hi", 1), sendRefused = false))
+        assertEquals(false, compactDock(collapsed = true, card = DockCard.Ask("어느 쪽?", emptyList(), 2), sendRefused = false))
+        assertEquals(false, compactDock(collapsed = true, card = null, sendRefused = true))
+    }
+
     @Test
     fun dockKeepsTextWhenAQuestionExpiresOrTheRunFinishes() {
         val card = DockCard.Ask("어느 쪽?", emptyList(), 7)

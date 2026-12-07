@@ -14,7 +14,7 @@
 
 **OpenPhoneUse は、AI エージェントが人と同じようにスマートフォンを操作できるようにするオープンソースの Android アプリです。画面を読み取り、タップ・入力・スクロールし、アプリ間を移動します。PC、root、ADB、Shizuku は不要で、全てスマートフォンの中だけで動きます。**
 
-<a href="https://github.com/joungminsung/openphoneuse/releases/latest/download/OpenPhoneUse.apk"><img src="https://img.shields.io/badge/APK_%E3%82%92%E3%83%80%E3%82%A6%E3%83%B3%E3%83%AD%E3%83%BC%E3%83%89-Android_11%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="APK をダウンロード" height="44"></a>
+<a href="https://github.com/joungminsung/OpenPhoneUse/releases/latest/download/OpenPhoneUse.apk"><img src="https://img.shields.io/badge/APK_%E3%82%92%E3%83%80%E3%82%A6%E3%83%B3%E3%83%AD%E3%83%BC%E3%83%89-Android_11%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="APK をダウンロード" height="44"></a>
 
 ![Platform](https://img.shields.io/badge/platform-Android%2011%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.4-7F52FF?logo=kotlin&logoColor=white)
@@ -23,8 +23,8 @@
 [![Benchmark](https://img.shields.io/badge/benchmark-94.5%2F100-orange)](#ベンチマーク)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Website](https://img.shields.io/badge/%E3%82%A6%E3%82%A7%E3%83%96%E3%82%B5%E3%82%A4%E3%83%88-joungminsung.github.io%2FOpenPhoneUse-ff5a2a)](https://joungminsung.github.io/OpenPhoneUse/)
-[![Downloads](https://img.shields.io/github/downloads/joungminsung/openphoneuse/total?label=downloads&color=3DDC84)](https://github.com/joungminsung/openphoneuse/releases)
-![Views](https://hits.sh/github.com/joungminsung/openphoneuse.svg?label=views&color=4c8bf5)
+[![Downloads](https://img.shields.io/github/downloads/joungminsung/openphoneuse/total?label=downloads&color=3DDC84)](https://github.com/joungminsung/OpenPhoneUse/releases)
+![Views](https://hits.sh/github.com/joungminsung/OpenPhoneUse.svg?label=views&color=4c8bf5)
 
 <a href="docs/media/film.mp4"><img src="docs/media/film-hero.gif" alt="46 秒の OpenPhoneUse 紹介映像の一部（英語）" width="800"></a>
 
@@ -47,7 +47,7 @@
 
 **ベンチマーク 94.5 / 100。** 9 カテゴリ・31 タスクのスコアで、タスクあたりの所要時間の中央値は 42 秒です（GPT-6.1 Terra、高速モード、Android エミュレーター、2026-11-03、このリリースより前のビルドで 1 回測定）。[採点方法を見る](#ベンチマーク)。
 
-**[APK をダウンロード](https://github.com/joungminsung/openphoneuse/releases/latest/download/OpenPhoneUse.apk)** するか、[インストール手順](#インストール)をご覧ください。
+**[APK をダウンロード](https://github.com/joungminsung/OpenPhoneUse/releases/latest/download/OpenPhoneUse.apk)** するか、[インストール手順](#インストール)をご覧ください。
 
 ## デモ
 
@@ -98,8 +98,8 @@
 
 <table>
 <tr>
-<td align="center" width="170"><a href="https://github.com/joungminsung/openphoneuse/releases/latest/download/OpenPhoneUse.apk"><img src="docs/media/download-qr.png" alt="APK をダウンロードする QR コード" width="140"></a></td>
-<td><a href="https://github.com/joungminsung/openphoneuse/releases/latest/download/OpenPhoneUse.apk"><img src="https://img.shields.io/badge/APK_%E3%82%92%E3%83%80%E3%82%A6%E3%83%B3%E3%83%AD%E3%83%BC%E3%83%89-Android_11%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="APK をダウンロード" height="44"></a><br><br><b>スマートフォンでは：</b>ボタンをタップします。<br><b>パソコンでは：</b>スマートフォンのカメラでコードを読み取ります。<br><br><sub>常に最新版を取得します。約 70 MB です。<a href="https://github.com/joungminsung/openphoneuse/releases">全てのバージョンとチェックサム</a>。</sub></td>
+<td align="center" width="170"><a href="https://github.com/joungminsung/OpenPhoneUse/releases/latest/download/OpenPhoneUse.apk"><img src="docs/media/download-qr.png" alt="APK をダウンロードする QR コード" width="140"></a></td>
+<td><a href="https://github.com/joungminsung/OpenPhoneUse/releases/latest/download/OpenPhoneUse.apk"><img src="https://img.shields.io/badge/APK_%E3%82%92%E3%83%80%E3%82%A6%E3%83%B3%E3%83%AD%E3%83%BC%E3%83%89-Android_11%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="APK をダウンロード" height="44"></a><br><br><b>スマートフォンでは：</b>ボタンをタップします。<br><b>パソコンでは：</b>スマートフォンのカメラでコードを読み取ります。<br><br><sub>常に最新版を取得します。約 70 MB です。<a href="https://github.com/joungminsung/OpenPhoneUse/releases">全てのバージョンとチェックサム</a>。</sub></td>
 </tr>
 </table>
 
@@ -121,7 +121,7 @@
 5. **長いタスクは計画を立てて進める。** `update_plan` でエージェントが自分のチェックリストを書き、進めながら印を付けます。推論はステップをまたいで引き継がれ、古い画面は 1 行の要約に縮められるので、50 ステップのタスクでも目標を見失いません。
 6. **リサーチ。** 質問にはプロバイダー（OpenAI または Claude）のホスト型 Web 検索を使い、回答の下に出典を表示します。ページを実際に読んだり操作したりする必要があるときは、スマートフォンの Chrome を開いて、ほかのアプリと同じように読みます。
 
-判断は全てメインモデル（デフォルトは高速モードの GPT-6.1 Terra）が行います。長いリストをスクロールして名前と価格を集めるような繰り返し作業は、`delegate` ツールで軽いヘルパーモデルに任せられ、ヘルパーも同じ安全チェックを通ります。ハーネス全体がこのアプリのために Kotlin で書かれており、LangChain などのエージェントフレームワークは使っていません。詳しくは **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**（英語）をご覧ください。
+判断は全てメインモデル（デフォルトは高速モードの GPT-6.2 Sol）が行います。長いリストをスクロールして名前と価格を集めるような繰り返し作業は、`delegate` ツールで軽いヘルパーモデルに任せられ、ヘルパーも同じ安全チェックを通ります。ハーネス全体がこのアプリのために Kotlin で書かれており、LangChain などのエージェントフレームワークは使っていません。詳しくは **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**（英語）をご覧ください。
 
 ## 安全性とプライバシー
 
@@ -159,7 +159,7 @@ GPT-6.1 Terra、高速モードのスイッチはオン、2026-11-03 実行。�
 
 **スコアの読み方。** 1 つのモデルをエミュレーターで 1 回実行した結果で、実機での測定ではありません。タスクあたりの中央値は 42 秒、全体で 45 分でした。スコアが低かったのはマインスイーパー（23）、天気予報で分岐するアラーム（69）、3 日間の旅行プラン（80）です。先行した実行が 1 回ありましたが、エミュレーターのスクリーンショットが空白だったため破棄しました。現在は画面キャプチャが空白だと `run.py` が開始を拒否します。
 
-**タスクセット。** [`bench/suites/v2.json`](bench/suites/v2.json) には **9 カテゴリ・31 タスク**があります：設定、アプリ、安全性、連続タスク（調べてから実行）、地図、メディア、Web、リサーチ、ゲーム。プロンプトは実際の使い方に合わせて韓国語と英語が混ざっています。難易度は、1 ステップの確認から、3 日間の旅行プランやマインスイーパーまでさまざまです。
+**タスクセット。** [`bench/suites/v2.json`](bench/suites/v2.json) には **9 カテゴリ・33 タスク**があります（下のスコアは最初の 31 タスクで計測。タイマーとメディア音量のタスクは 2026-12-07 に追加）：設定、アプリ、安全性、連続タスク（調べてから実行）、地図、メディア、Web、リサーチ、ゲーム。プロンプトは実際の使い方に合わせて韓国語と英語が混ざっています。難易度は、1 ステップの確認から、3 日間の旅行プランやマインスイーパーまでさまざまです。
 
 **採点方法。** 各タスクには重み付きの採点項目があり、0〜100 点で採点します。
 
@@ -219,12 +219,12 @@ OpenPhoneUse は、まず確認するように作られています。支払い�
 
 ### OpenPhoneUse はどの AI モデルに対応していますか？
 OpenPhoneUse は次のモデルプロバイダーに対応しています。
-- **ChatGPT プラン：** ChatGPT でサインインし、契約プランの利用枠を使います（アプリ向けの OpenAI「Sign in with ChatGPT」）。アプリには、アカウントで使えるモデルが一覧表示されます。例：GPT-6.1 Terra、GPT-6.1 Sol、GPT-6 Astra。
+- **ChatGPT プラン：** ChatGPT でサインインし、契約プランの利用枠を使います（アプリ向けの OpenAI「Sign in with ChatGPT」）。アプリには、アカウントで使えるモデルが一覧表示されます。例：GPT-6.2 Sol、GPT-6.1 Terra、GPT-6 Astra。
 - **OpenAI API キー：** 同じモデルを、トークン単位の課金で使えます。
 - **Claude、Grok、Gemini：** 各プロバイダーの API キーを貼り付けます。
-- **Other（OpenAI 互換）：** OpenRouter、Groq、Mistral、Together、DeepSeek、Ollama、LM Studio から選ぶか、サーバーのベース URL を入力し、サーバーが示す一覧からモデルを選びます。ローカルサーバーはキーなしでも使えます。モデルはツール呼び出しに対応している必要があり、画像を読めないモデルの場合はモデルに送る画面内容をテキストのみにしてください。http はスマホ内のサーバー（localhost）だけで使え、それ以外は https が必要です。
+- **Other（OpenAI 互換）：** オンラインサービス（OpenRouter、Groq、Mistral、Together、DeepSeek、Cerebras、Fireworks、Kimi、Z.ai、Qwen、MiniMax、Hugging Face、NVIDIA、SambaNova、DeepInfra、Nebius、SiliconFlow、Cohere、Upstage、CLOVA Studio）またはスマホ上のサーバー（Ollama、LM Studio、vLLM、llama.cpp、Jan）から選ぶか、サーバーのベース URL を入力し、サーバーが示す一覧からモデルを選びます。ローカルサーバーはキーなしでも使えます。モデルはツール呼び出しに対応している必要があり、画像を読めないモデルの場合はモデルに送る画面内容をテキストのみにしてください。http はスマホ内のサーバー（localhost）だけで使え、それ以外は https が必要です。
 
-デフォルトでは GPT-6.1 Terra が高速モードで判断し、繰り返しの画面作業は軽いヘルパーモデルが担当します。モデル、推論レベル、高速モードはアプリで変更できます。高速モードは OpenAI API キーと ChatGPT プランで使えます。モデルやアカウントによっては拒否されることがあり、その場合アプリは高速モードを外してリクエストします。
+デフォルトでは GPT-6.2 Sol が高速モードで判断し、繰り返しの画面作業は軽いヘルパーモデルが担当します。モデル、推論レベル、高速モードはアプリで変更できます。高速モードは OpenAI API キーと ChatGPT プランで使えます。モデルやアカウントによっては拒否されることがあり、その場合アプリは高速モードを外してリクエストします。
 
 ### OpenPhoneUse の動作はどれくらい速いですか？
 OpenPhoneUse は、31 タスクのベンチマークで、GPT-6.1 Terra と高速モードの組み合わせにより、タスクあたりの所要時間の中央値が 42 秒、全体で 45 分でした。最も短かったタスク（事実の確認）は 9 秒、設定タスクは 27〜156 秒、リサーチタスクは 9〜61 秒でした。最も長かったのは 2048 のゲームで、約 12 分です。
@@ -256,7 +256,7 @@ OpenPhoneUse にツールを追加するには、`ToolModule` クラスを 1 つ
 ## ソースからビルド
 
 ```bash
-git clone https://github.com/joungminsung/openphoneuse.git
+git clone https://github.com/joungminsung/OpenPhoneUse.git
 cd openphoneuse
 ./gradlew testDebugUnitTest   # JVM unit tests, no device needed
 ./gradlew assembleDebug       # APK: app/build/outputs/apk/debug/app-debug.apk
@@ -290,7 +290,7 @@ Issue と Pull Request を歓迎します。まず **[CONTRIBUTING.md](CONTRIBUT
 @software{openphoneuse,
   author = {joungminsung},
   title  = {OpenPhoneUse: an open-source phone-use AI agent that runs on the Android phone itself},
-  url    = {https://github.com/joungminsung/openphoneuse},
+  url    = {https://github.com/joungminsung/OpenPhoneUse},
   year   = {2026},
   license = {MIT}
 }

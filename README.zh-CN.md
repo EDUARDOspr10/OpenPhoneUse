@@ -14,7 +14,7 @@
 
 **OpenPhoneUse 是一款开源 Android 应用，让 AI 像人一样操作你的手机。它能读取屏幕、点击、输入、滚动，还能在不同应用之间切换。整个操作过程都在手机上完成，无需电脑、root、ADB 或 Shizuku。**
 
-<a href="https://github.com/joungminsung/openphoneuse/releases/latest/download/OpenPhoneUse.apk"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD_APK-Android_11%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="下载 APK" height="44"></a>
+<a href="https://github.com/joungminsung/OpenPhoneUse/releases/latest/download/OpenPhoneUse.apk"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD_APK-Android_11%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="下载 APK" height="44"></a>
 
 ![Platform](https://img.shields.io/badge/platform-Android%2011%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.4-7F52FF?logo=kotlin&logoColor=white)
@@ -23,8 +23,8 @@
 [![Benchmark](https://img.shields.io/badge/benchmark-94.5%2F100-orange)](#基准测试)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Website](https://img.shields.io/badge/%E7%BD%91%E7%AB%99-joungminsung.github.io%2FOpenPhoneUse-ff5a2a)](https://joungminsung.github.io/OpenPhoneUse/)
-[![Downloads](https://img.shields.io/github/downloads/joungminsung/openphoneuse/total?label=downloads&color=3DDC84)](https://github.com/joungminsung/openphoneuse/releases)
-![Views](https://hits.sh/github.com/joungminsung/openphoneuse.svg?label=views&color=4c8bf5)
+[![Downloads](https://img.shields.io/github/downloads/joungminsung/openphoneuse/total?label=downloads&color=3DDC84)](https://github.com/joungminsung/OpenPhoneUse/releases)
+![Views](https://hits.sh/github.com/joungminsung/OpenPhoneUse.svg?label=views&color=4c8bf5)
 
 
 <a href="docs/media/film.mp4"><img src="docs/media/film-hero.gif" alt="OpenPhoneUse 46 秒演示短片的片段（英文）" width="800"></a>
@@ -48,7 +48,7 @@
 
 **基准测试得分：94.5 / 100。** 测试包含 9 个类别、31 项任务，单项任务耗时中位数为 42 秒（GPT-6.1 Terra、快速模式、Android 模拟器；2026-11-03，基于本次发布前的版本进行一次测试）。[查看评分方式](#基准测试)。
 
-[**下载 APK**](https://github.com/joungminsung/openphoneuse/releases/latest/download/OpenPhoneUse.apk)，或查看[安装步骤](#安装)。
+[**下载 APK**](https://github.com/joungminsung/OpenPhoneUse/releases/latest/download/OpenPhoneUse.apk)，或查看[安装步骤](#安装)。
 
 ## 演示
 
@@ -100,13 +100,13 @@
 <table>
 <tr>
 <td align="center" width="170">
-<a href="https://github.com/joungminsung/openphoneuse/releases/latest/download/OpenPhoneUse.apk"><img src="docs/media/download-qr.png" alt="下载 APK 的二维码" width="140"></a>
+<a href="https://github.com/joungminsung/OpenPhoneUse/releases/latest/download/OpenPhoneUse.apk"><img src="docs/media/download-qr.png" alt="下载 APK 的二维码" width="140"></a>
 </td>
 <td>
-<a href="https://github.com/joungminsung/openphoneuse/releases/latest/download/OpenPhoneUse.apk"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD_APK-Android_11%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="下载 APK" height="44"></a><br><br>
+<a href="https://github.com/joungminsung/OpenPhoneUse/releases/latest/download/OpenPhoneUse.apk"><img src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD_APK-Android_11%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="下载 APK" height="44"></a><br><br>
 <b>在手机上：</b>点击下载按钮。<br>
 <b>在电脑上：</b>用手机相机扫描二维码。<br><br>
-<sub>始终提供最新版本，约 70 MB。<a href="https://github.com/joungminsung/openphoneuse/releases">查看所有版本及校验和</a>。</sub>
+<sub>始终提供最新版本，约 70 MB。<a href="https://github.com/joungminsung/OpenPhoneUse/releases">查看所有版本及校验和</a>。</sub>
 </td>
 </tr>
 </table>
@@ -129,7 +129,7 @@
 5. **用计划清单管理长任务。** 智能体通过 `update_plan` 记录任务清单，并随着进度逐项勾选。模型的推理会在各步骤之间延续，较早的屏幕信息则压缩为单行摘要，帮助它在长达 50 步的任务中保持目标不变。
 6. **网络调研。** 对于知识查询，应用使用模型提供商（OpenAI 或 Claude）托管的网络搜索功能，并在回答下方列出来源。如果需要阅读或操作网页，智能体会在手机上打开 Chrome，像操作其他应用一样浏览。
 
-所有决策都由主模型作出（默认使用开启快速模式的 GPT-6.1 Terra）。滚动长列表、收集名称和价格等重复性工作，可以通过 `delegate` 工具交给更轻量的辅助模型；辅助模型同样需要通过全部安全检查。整个智能体框架均使用 Kotlin 为本项目专门编写，不依赖 LangChain 或其他智能体框架。详见 [**docs/ARCHITECTURE.md**](docs/ARCHITECTURE.md)（英文）。
+所有决策都由主模型作出（默认使用开启快速模式的 GPT-6.2 Sol）。滚动长列表、收集名称和价格等重复性工作，可以通过 `delegate` 工具交给更轻量的辅助模型；辅助模型同样需要通过全部安全检查。整个智能体框架均使用 Kotlin 为本项目专门编写，不依赖 LangChain 或其他智能体框架。详见 [**docs/ARCHITECTURE.md**](docs/ARCHITECTURE.md)（英文）。
 
 ## 安全与隐私
 
@@ -169,7 +169,7 @@
 
 **如何理解测试得分。** 这是单个模型在 Android 模拟器上运行一次的测试结果，并非实体手机测试。单项任务耗时中位数为 42 秒，整套测试耗时 45 分钟。得分最低的任务分别是扫雷（23 分）、根据天气预报设置闹钟（69 分）和三天旅行规划（80 分）。此前有一次测试因模拟器截取到空白画面而作废；现在如果屏幕截图为空白，`run.py` 就会拒绝启动测试。
 
-**测试集。** [`bench/suites/v2.json`](bench/suites/v2.json) 包含 **9 个类别、31 项任务**：设置、应用、安全、多步任务（先查找信息，再根据结果执行操作）、地图、媒体、网页、调研和游戏。提示语混合使用韩语和英语，以贴近真实使用场景。任务难度从单步查询到三天旅行规划或一局扫雷不等。
+**测试集。** [`bench/suites/v2.json`](bench/suites/v2.json) 包含 **9 个类别、33 项任务**（下方得分基于前 31 项任务；计时器和媒体音量任务于 2026-12-07 加入）：设置、应用、安全、多步任务（先查找信息，再根据结果执行操作）、地图、媒体、网页、调研和游戏。提示语混合使用韩语和英语，以贴近真实使用场景。任务难度从单步查询到三天旅行规划或一局扫雷不等。
 
 **评分方式。** 每项任务都有多个加权评分项，满分为 100 分：
 
@@ -235,12 +235,12 @@ OpenPhoneUse 的安全设计以“先确认、再执行”为原则：付款及�
 
 OpenPhoneUse 支持 ChatGPT 套餐、OpenAI API、Claude、Grok、Gemini，以及兼容 OpenAI API 的其他服务。
 
-- **ChatGPT 套餐：** 通过 ChatGPT 登录并使用套餐额度（OpenAI 面向应用提供的“Sign in with ChatGPT”功能）。应用会列出你的账户可用的模型，例如 GPT-6.1 Terra、GPT-6.1 Sol 和 GPT-6 Astra。
+- **ChatGPT 套餐：** 通过 ChatGPT 登录并使用套餐额度（OpenAI 面向应用提供的“Sign in with ChatGPT”功能）。应用会列出你的账户可用的模型，例如 GPT-6.2 Sol、GPT-6.1 Terra 和 GPT-6 Astra。
 - **OpenAI API 密钥：** 支持相同的模型，按 token 用量计费。
 - **Claude、Grok 或 Gemini：** 填写对应提供商的 API 密钥。
-- **Other（兼容 OpenAI API）：** 可选择 OpenRouter、Groq、Mistral、Together、DeepSeek、Ollama 或 LM Studio，也可以填写其他兼容服务的基础 URL，再从服务器提供的列表中选择模型。本地服务可能无需 API 密钥。模型必须支持工具调用；不支持图像输入的模型，需要将发送给模型的屏幕内容设置为“仅文本”。只有运行在手机本机（localhost）的服务才能使用明文 HTTP，其他服务器必须使用 HTTPS。
+- **Other（兼容 OpenAI API）：** 可选择在线服务（OpenRouter、Groq、Mistral、Together、DeepSeek、Cerebras、Fireworks、Kimi、Z.ai、Qwen、MiniMax、Hugging Face、NVIDIA、SambaNova、DeepInfra、Nebius、SiliconFlow、Cohere、Upstage、CLOVA Studio）或在手机上运行的服务（Ollama、LM Studio、vLLM、llama.cpp、Jan），也可以填写其他兼容服务的基础 URL，再从服务器提供的列表中选择模型。本地服务可能无需 API 密钥。模型必须支持工具调用；不支持图像输入的模型，需要将发送给模型的屏幕内容设置为“仅文本”。只有运行在手机本机（localhost）的服务才能使用明文 HTTP，其他服务器必须使用 HTTPS。
 
-默认使用开启快速模式的 GPT-6.1 Terra 进行决策，重复性的屏幕操作则交给更轻量的辅助模型。你可以在应用中调整模型、推理强度和快速模式。ChatGPT 套餐和 OpenAI API 密钥均支持快速模式；部分模型或账户可能拒绝该选项，这时应用会在请求中去掉它。
+默认使用开启快速模式的 GPT-6.2 Sol 进行决策，重复性的屏幕操作则交给更轻量的辅助模型。你可以在应用中调整模型、推理强度和快速模式。ChatGPT 套餐和 OpenAI API 密钥均支持快速模式；部分模型或账户可能拒绝该选项，这时应用会在请求中去掉它。
 
 ### 速度有多快？
 
@@ -281,7 +281,7 @@ OpenPhoneUse 应用本身免费，采用 MIT 许可证。模型使用费用由�
 ## 从源码构建
 
 ```bash
-git clone https://github.com/joungminsung/openphoneuse.git
+git clone https://github.com/joungminsung/OpenPhoneUse.git
 cd openphoneuse
 ./gradlew testDebugUnitTest   # JVM unit tests, no device needed
 ./gradlew assembleDebug       # APK: app/build/outputs/apk/debug/app-debug.apk
@@ -315,7 +315,7 @@ cd openphoneuse
 @software{openphoneuse,
   author = {joungminsung},
   title  = {OpenPhoneUse: an open-source phone-use AI agent that runs on the Android phone itself},
-  url    = {https://github.com/joungminsung/openphoneuse},
+  url    = {https://github.com/joungminsung/OpenPhoneUse},
   year   = {2026},
   license = {MIT}
 }

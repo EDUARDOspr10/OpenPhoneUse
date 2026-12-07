@@ -15,21 +15,39 @@ class ModelProvidersTest {
         for (mode in listOf(AuthMode.CHATGPT, AuthMode.API_KEY)) {
             assertTrue(ModelProviders.presets(mode).contains("gpt-6-astra"))
             assertTrue(ModelProviders.presets(mode).contains("gpt-6.1-terra"))
+            assertEquals("gpt-6.2-sol", ModelProviders.presets(mode).first())
         }
     }
 
     @Test fun aNewerListedModelBecomesTheDefaultUnlessOneWasPicked() {
         val prefs = mutablePreferencesOf()
-        assertEquals("gpt-6.1-terra", ModelProviders.chosenModel(prefs, AuthMode.CHATGPT))
-        val (default, light) = ModelProviders.upgrades(AuthMode.CHATGPT, listOf("gpt-6.1-terra", "gpt-6.2-terra", "gpt-6-luna", "gpt-7-luna"))
-        assertEquals("gpt-6.2-terra", default)
+        assertEquals("gpt-6.2-sol", ModelProviders.chosenModel(prefs, AuthMode.CHATGPT))
+        val (default, light) = ModelProviders.upgrades(AuthMode.CHATGPT, listOf("gpt-6.2-sol", "gpt-6.3-sol", "gpt-6.2-terra", "gpt-6-luna", "gpt-7-luna"))
+        assertEquals("gpt-6.3-sol", default)
         assertEquals("gpt-7-luna", light)
         prefs[ModelProviders.autoPref(AuthMode.CHATGPT)] = default!!
         prefs[ModelProviders.autoLightPref(AuthMode.CHATGPT)] = light!!
-        assertEquals("gpt-6.2-terra", ModelProviders.chosenModel(prefs, AuthMode.CHATGPT))
+        assertEquals("gpt-6.3-sol", ModelProviders.chosenModel(prefs, AuthMode.CHATGPT))
         assertEquals("gpt-7-luna", ModelProviders.routineModel(prefs, AuthMode.CHATGPT, light = true))
         prefs[ModelProviders.modelPref(AuthMode.CHATGPT)] = "gpt-6-astra"
         assertEquals("gpt-6-astra", ModelProviders.chosenModel(prefs, AuthMode.CHATGPT))
+    }
+
+    // The default moved from Terra to Sol: a Terra upgrade saved by an older version must not keep people on Terra.
+    @Test fun aSavedUpgradeFromAnotherFamilyIsIgnored() {
+        val prefs = mutablePreferencesOf()
+        prefs[ModelProviders.autoPref(AuthMode.CHATGPT)] = "gpt-6.2-terra"
+        assertEquals("gpt-6.2-sol", ModelProviders.chosenModel(prefs, AuthMode.CHATGPT))
+        prefs[ModelProviders.autoPref(AuthMode.CHATGPT)] = "gpt-6.1-sol"
+        assertEquals("gpt-6.2-sol", ModelProviders.chosenModel(prefs, AuthMode.CHATGPT))
+        prefs[ModelProviders.autoLightPref(AuthMode.CHATGPT)] = "gpt-7-terra"
+        assertEquals(SettingsStore.ROUTINE_LIGHT_MODEL, ModelProviders.routineModel(prefs, AuthMode.CHATGPT, light = true))
+    }
+
+    @Test fun aModelPickedByHandStaysEvenIfItIsTerra() {
+        val prefs = mutablePreferencesOf()
+        prefs[ModelProviders.modelPref(AuthMode.CHATGPT)] = "gpt-6.1-terra"
+        assertEquals("gpt-6.1-terra", ModelProviders.chosenModel(prefs, AuthMode.CHATGPT))
     }
 
     @Test fun grokAndGeminiHaveNoLightModel() {
