@@ -6,6 +6,7 @@
 <title>OpenPhoneUse: open-source Android AI agent, a phone use agent</title>
 <meta name="description" content="OpenPhoneUse is an open-source Android app that lets an AI agent operate your phone like a person: it reads the screen, taps, types and scrolls. No root or PC.">
 <link rel="canonical" href="https://joungminsung.github.io/OpenPhoneUse/">
+<link rel="alternate" type="text/plain" href="llms.txt" title="llms.txt">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#050608">
 <link rel="icon" type="image/svg+xml" href="media/brand/icon.svg">
@@ -41,7 +42,7 @@
       "url": "https://joungminsung.github.io/OpenPhoneUse/",
       "applicationCategory": "UtilitiesApplication",
       "operatingSystem": "Android 11+",
-      "softwareVersion": "0.0.7",
+      "softwareVersion": "0.0.10",
       "softwareRequirements": "Android 11 (API 30) or newer; a ChatGPT account or an OpenAI, Claude, Grok or Gemini API key",
       "offers": {
         "@type": "Offer",
@@ -129,7 +130,7 @@
           "name": "Which AI models does OpenPhoneUse support?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "ChatGPT plan: sign in with ChatGPT and use your plan's usage (OpenAI's \"Sign in with ChatGPT\" for apps). The app lists the models your account offers, such as GPT-6.1 Terra, GPT-6.1 Sol and GPT-6 Astra. OpenAI API key: the same models, billed per token. Claude, Grok or Gemini: paste that provider's API key. By default GPT-6.1 Terra makes the decisions with fast mode on, and a lighter helper model does repetitive screen work. You can change the model, reasoning effort and fast mode in the app. Fast mode is available with an OpenAI API key and a ChatGPT plan. It may be refused for some models or accounts, and the app then leaves it out."
+            "text": "ChatGPT plan: sign in with ChatGPT and use your plan's usage (OpenAI's \"Sign in with ChatGPT\" for apps). The app lists the models your account offers, such as GPT-6.2 Sol, GPT-6.1 Terra and GPT-6 Astra. OpenAI API key: the same models, billed per token. Claude, Grok or Gemini: paste that provider's API key. By default GPT-6.2 Sol makes the decisions with fast mode on, and a lighter helper model does repetitive screen work. You can change the model, reasoning effort and fast mode in the app. Fast mode is available with an OpenAI API key and a ChatGPT plan. It may be refused for some models or accounts, and the app then leaves it out."
           }
         },
         {
@@ -1180,7 +1181,7 @@ footer .disc { width: 100%; font-size: 12.5px; color: rgba(255, 255, 255, .35); 
 
   const KIT = `<div class="av ak">
     <div class="view v-app on mode-home" data-v="app" style="--sbFg:var(--text)">
-      <div class="a-top"><span class="ib">${ic('menu')}</span><div class="a-model"><span class="in"><b>Terra</b><span class="a-fast">Fast</span><span class="ch">${ic('down', 14)}</span></span></div><span class="ib">${ic('plus')}</span></div>
+      <div class="a-top"><span class="ib">${ic('menu')}</span><div class="a-model"><span class="in"><b>Sol</b><span class="a-fast">Fast</span><span class="ch">${ic('down', 14)}</span></span></div><span class="ib">${ic('plus')}</span></div>
       <div class="a-body">
         <div class="a-home">
           <div class="a-dt"><span class="mono">Mon, Nov 2 · 4:37 AM</span><b>Today</b></div>
@@ -1604,7 +1605,7 @@ footer .disc { width: 100%; font-size: 12.5px; color: rgba(255, 255, 255, .35); 
   safe('a11y', () => { const a = $('#a11y'), sw = $('#a11ySw'); a.addEventListener('click', () => { const on = !sw.classList.contains('on'); sw.classList.toggle('on', on); a.setAttribute('aria-pressed', String(on)); }); });
   const mt = $('#mt'); let mtx = 0;
   safe('marquee', () => {
-    const M = [['ChatGPT plan', 'Sign in with ChatGPT'], ['OpenAI', 'GPT-6.1 Terra · Astra'], ['Claude', 'Anthropic'], ['Gemini', 'Google'], ['Grok', 'xAI']];
+    const M = [['ChatGPT plan', 'Sign in with ChatGPT'], ['OpenAI', 'GPT-6.2 Sol · Astra'], ['Claude', 'Anthropic'], ['Gemini', 'Google'], ['Grok', 'xAI']];
     const row = M.map(([n, s]) => `<span>${n}<small>${s}</small></span>`).join('');
     mt.innerHTML = row + row + row;
   });

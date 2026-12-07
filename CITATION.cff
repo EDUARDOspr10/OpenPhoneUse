@@ -10,8 +10,8 @@ abstract: >-
   the user asked for that one recoverable item and before sending unless the user named the recipient
   and the text, and never types passwords, handing that step to the user.
 type: software
-version: "0.0.7"
-date-released: "2026-11-15"
+version: "0.0.10"
+date-released: "2026-12-03"
 authors:
   - alias: joungminsung
 repository-code: "https://github.com/joungminsung/openphoneuse"
