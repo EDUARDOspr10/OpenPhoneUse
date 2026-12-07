@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.contentDescription
@@ -164,6 +165,8 @@ fun DockContent(
     onVoice: () -> Unit = {},
     onMoveHandoff: () -> Unit = {},
     handoffSize: IntSize? = null,
+    collapsed: Boolean = false,
+    onCollapse: (Boolean) -> Unit = {},
 ) {
     val card = state.card
     if (card is DockCard.HandOff) {
@@ -214,6 +217,11 @@ fun DockContent(
         focusManager.clearFocus()
     }
 
+    if (compactDock(collapsed, card, sendRefused)) {
+        CompactDock(state.phase, onExpand = { onCollapse(false) }, onStop = onStop)
+        return
+    }
+
     val c = pu
     val border = when (card) {
         is DockCard.Confirm -> card.category.look(c).border
@@ -258,7 +266,7 @@ fun DockContent(
                 )
             }
             if (card == null) {
-                StatusHeader(state.phase, onStop)
+                StatusHeader(state.phase, onStop, onCollapse = { onCollapse(true) })
                 LogLines(state)
                 input(tr("Add instruction…", "지시 추가…"), false)
                 Row(
@@ -284,38 +292,101 @@ fun DockContent(
     }
 }
 
+private fun phaseLabel(phase: AgentPhase): String = when (phase) {
+    AgentPhase.THINKING -> tr("Thinking", "생각 중")
+    AgentPhase.ACTING -> tr("Operating the phone", "폰 조작 중")
+    AgentPhase.WAITING_USER -> tr("Waiting for your answer", "답을 기다리는 중")
+    AgentPhase.IDLE -> tr("Wrapping up", "정리 중")
+}
+
+/**
+ * The folded dock (#18): one line with the status and Stop, so the app underneath stays visible, in landscape
+ * above all. Tapping the line opens the full panel again.
+ */
 @Composable
-private fun StatusHeader(phase: AgentPhase, onStop: () -> Unit) {
+private fun CompactDock(phase: AgentPhase, onExpand: () -> Unit, onStop: () -> Unit) {
+    val c = pu
+    val shape = RoundedCornerShape(24.dp)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+            .padding(bottom = 10.dp),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Row(
+            Modifier
+                .widthIn(max = 420.dp)
+                .shadow(12.dp, shape, ambientColor = Color(0x2E14161A), spotColor = Color(0x2E14161A))
+                .clip(shape)
+                .background(c.surface.copy(alpha = 0.96f))
+                .border(1.dp, c.line, shape)
+                .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable(role = Role.Button, onClickLabel = tr("Show the panel", "패널 펼치기"), onClick = onExpand)
+                    .padding(end = 8.dp)
+                    .height(36.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StatusDot(phase == AgentPhase.THINKING || phase == AgentPhase.ACTING)
+                Spacer(Modifier.width(10.dp))
+                Text(phaseLabel(phase), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.text, maxLines = 1)
+                Spacer(Modifier.width(6.dp))
+                Icon(PuIcons.ChevronUp, null, tint = c.textSub, modifier = Modifier.size(16.dp))
+            }
+            StopChip(onStop)
+        }
+    }
+}
+
+@Composable
+private fun StatusHeader(phase: AgentPhase, onStop: () -> Unit, onCollapse: () -> Unit) {
     val c = pu
     val live = phase == AgentPhase.THINKING || phase == AgentPhase.ACTING
     Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         StatusDot(live)
         Spacer(Modifier.width(10.dp))
         Text(
-            when (phase) {
-                AgentPhase.THINKING -> tr("Thinking", "생각 중")
-                AgentPhase.ACTING -> tr("Operating the phone", "폰 조작 중")
-                AgentPhase.WAITING_USER -> tr("Waiting for your answer", "답을 기다리는 중")
-                AgentPhase.IDLE -> tr("Wrapping up", "정리 중")
-            },
+            phaseLabel(phase),
             Modifier.weight(1f),
             fontSize = 14.5.sp,
             fontWeight = FontWeight.Medium,
             color = c.text,
         )
-        Row(
+        Box(
             Modifier
-                .height(36.dp)
+                .size(36.dp)
                 .clip(RoundedCornerShape(18.dp))
-                .background(c.dangerSoft)
-                .clickable(role = Role.Button, onClick = onStop)
-                .padding(start = 12.dp, end = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .clickable(role = Role.Button, onClickLabel = tr("Fold the panel", "패널 접기"), onClick = onCollapse)
+                .semantics { contentDescription = tr("Fold the panel", "패널 접기") },
+            contentAlignment = Alignment.Center,
         ) {
-            Box(Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(c.danger))
-            Spacer(Modifier.width(6.dp))
-            Text(tr("Stop", "중단"), fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = c.danger)
+            Icon(PuIcons.ChevronDown, null, tint = c.textSub, modifier = Modifier.size(18.dp))
         }
+        Spacer(Modifier.width(4.dp))
+        StopChip(onStop)
+    }
+}
+
+@Composable
+private fun StopChip(onStop: () -> Unit) {
+    val c = pu
+    Row(
+        Modifier
+            .height(36.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(c.dangerSoft)
+            .clickable(role = Role.Button, onClick = onStop)
+            .padding(start = 12.dp, end = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(c.danger))
+        Spacer(Modifier.width(6.dp))
+        Text(tr("Stop", "중단"), fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = c.danger)
     }
 }
 

@@ -4,6 +4,8 @@ All notable changes to OpenPhoneUse are listed here, newest first. The format fo
 
 ## [Unreleased]
 
+- The panel shown while the agent works can be folded to one line with the status and **Stop** (the arrow next to Stop), so the app underneath stays visible, in landscape above all. Tap the line to open it again. A confirmation or a question opens it by itself. (#18)
+
 - With Ollama, a model that does not support thinking now answers instead of failing: the request is sent again without the reasoning setting. (#48)
 
 ## [0.0.10] - 2026-12-03

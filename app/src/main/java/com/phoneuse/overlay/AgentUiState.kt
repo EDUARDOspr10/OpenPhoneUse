@@ -33,6 +33,12 @@ fun submitDockText(
     return if (card is DockCard.Ask) answer(card.id, t) else steer(t)
 }
 
+/**
+ * Whether the dock shows as one line (status and Stop) instead of the full panel (#18). Only while the run needs
+ * nothing from the user: a confirmation, a question or a refused instruction brings the full panel back.
+ */
+fun compactDock(collapsed: Boolean, card: DockCard?, sendRefused: Boolean): Boolean = collapsed && card == null && !sendRefused
+
 fun RiskCategory.koreanName(): String = when (this) {
 
     RiskCategory.MONEY -> tr("Payment", "결제")
