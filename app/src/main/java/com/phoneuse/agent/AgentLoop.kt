@@ -30,6 +30,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.net.URI
+import java.net.URISyntaxException
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -368,20 +371,19 @@ class AgentLoop(
             }
 
             stepStarts += input.size
-            // The run ends on finish or on a response with no call. Text beside a call, a display note included, may be
-            // a progress update: a ModelTurn carries nothing that says which, so the call is answered and the model goes on.
             if (turn.calls.isEmpty()) {
-                val text = turn.text
-                if (text == null) {
-                    reportTimings()
-                    throw Fail(tr("Error: the model's reply was empty. Please try again", "오류: 모델 답이 비어 있어요. 다시 시도해 주세요"))
+                reportTimings()
+                // An empty reply is a fault (a response we failed to read), never a silent success.
+                val text = turn.text ?: throw Fail(tr("Error: the model's reply was empty. Please try again", "오류: 모델 답이 비어 있어요. 다시 시도해 주세요"))
+                // The user wrote while this answer was being written: it goes on with the new instruction.
+                if (!steering.closeIfEmpty()) {
+                    input += turn.reasoning
+                    emit(AgentEvent.Log(text))
+                    input += InputItem.AssistantText(text)
+                    continue
                 }
-                if (steering.closeIfEmpty()) {
-                    reportTimings()
-                    emit(AgentEvent.Finished(text))
-                    return
-                }
-                // The user wrote while this answer was being written. Keep the turn in history and continue below.
+                emit(AgentEvent.Finished(text))
+                return
             }
             // The model's own reasoning goes back in, so the next step remembers its plan and what it tried.
             input += turn.reasoning
@@ -737,6 +739,22 @@ class AgentLoop(
         return label.takeUnless { LINK_IN_LABEL.containsMatchIn(it) }
     }
 
+    /** Web links identify a host. App links may instead put a command or a recipient in their authority. */
+    private fun openLinkHost(raw: String): String? {
+        val uri = try {
+            URI(raw)
+        } catch (_: URISyntaxException) {
+            // URI rejects spaces and "|", which browsers accept in web links.
+            return raw.toHttpUrlOrNull()?.host
+        }
+        if (uri.rawAuthority == null) return null
+        return when (uri.scheme?.lowercase()) {
+            "http", "https" -> raw.toHttpUrlOrNull()?.host
+            null, "tel", "sms", "smsto", "mms", "mmsto", "mailto", "sip", "sips", "geo", "file", "content" -> null
+            else -> uri.host?.lowercase()?.takeIf { '.' in it && it.any(Char::isLetter) }
+        }
+    }
+
     private fun describe(call: InputItem.FunctionCall, current: CompressedScreen?, korean: Boolean = Lang.korean): String {
         val verb = VERBS[call.name]?.let { if (korean) it.second else it.first } ?: call.name
         val args = try {
@@ -744,7 +762,11 @@ class AgentLoop(
         } catch (e: Exception) {
             null
         }
-        if (call.name == "open_uri") return openLinkLabel(args) ?: verb
+        if (call.name == "open_uri") {
+            val label = openLinkLabel(args) ?: verb
+            val uri = (args?.get("uri") as? JsonPrimitive)?.content.orEmpty()
+            return openLinkHost(uri)?.let { "$label · $it" } ?: label
+        }
         if (call.name == "set_volume") return ControlsModule.volumeLabel(args, korean)
         val target = args?.let { a ->
             (a["index"] as? JsonPrimitive)?.intOrNull?.let { current?.labels?.get(it) }

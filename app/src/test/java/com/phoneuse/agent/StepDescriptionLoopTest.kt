@@ -59,8 +59,9 @@ class StepDescriptionLoopTest {
         AgentLoop(model, ToolExecutor(device, FakeUserGate()), SteeringQueue(), describePreviousStep = enabled)
 
     @Test fun aLabeledLinkKeepsItsIntentSeparateFromItsObservedOutcomeInLiveAndSavedChat() = runTest {
-        val uri = "maps:search:City%20Hall"
+        val uri = "https://user:pass@maps.example.org:8443/search?q=City%20Hall#private"
         val label = "Find City Hall on the map"
+        val rowText = "$label · maps.example.org"
         val observed = "The map showed a City Hall result."
         val device = FakeDeviceController(listOf(screen("City Hall")))
         val model = Script { n, ref -> when (n) {
@@ -84,8 +85,8 @@ class StepDescriptionLoopTest {
         }
         val fact = ActionFact.Dispatched("open_uri", true)
         val own = fact.detail() + " " + checkNotNull(fact.uncertain)
-        val expected = listOf(StepLog(label, own, observed))
-        assertEquals(label, live.first().single().text)
+        val expected = listOf(StepLog(rowText, own, observed))
+        assertEquals(rowText, live.first().single().text)
         assertEquals(expected, live.last())
         assertEquals(expected, StepsCodec.decode(StepsCodec.encode(rows.finish())))
         // What the expanded row reads: the app's own account first, then the model's sentence as the model's.
@@ -116,13 +117,38 @@ class StepDescriptionLoopTest {
                 val events = loop(model, device).run(emptyList(), "Open the link", false).toList()
                 assertTrue(events.toString(), events.last() is AgentEvent.Finished)
                 val fallback = if (korean) "링크 열기" else "Open link"
-                assertEquals(List(labels.size) { fallback }, events.filterIsInstance<AgentEvent.Acting>().map { it.description })
+                assertEquals(List(labels.size) { "$fallback · example.org" }, events.filterIsInstance<AgentEvent.Acting>().map { it.description })
                 assertEquals(List(labels.size) { "openUri($uri)" }, device.calls.filter { it.startsWith("openUri(") })
                 assertEquals(labels.size + 1, model.inputs.size)
             }
         } finally {
             Lang.korean = previousLanguage
         }
+    }
+
+    @Test fun appLinksShowOnlyDestinationHostsAndLeavePrivateRoutesUnexpanded() = runTest {
+        val fallback = "링크 열기"
+        val cases = listOf(
+            "myapp://links.example.org/private" to "$fallback · links.example.org",
+            "intent://maps.example.org/stop#Intent;scheme=https;package=maps.app;end" to "$fallback · maps.example.org",
+            "https://bücher.example/catalog" to "$fallback · xn--bcher-kva.example",
+            "https://search.example.org/results?q=city hall seoul" to "$fallback · search.example.org",
+            "https://routes.example.org/dir?stops=37.56,126.97|37.57,126.98" to "$fallback · routes.example.org",
+            "android.settings.DISPLAY_SETTINGS" to fallback,
+            "myapp://search/private" to fallback,
+            "tel:+15555550123" to fallback,
+            "smsto://555.555.0123/draft" to fallback,
+            "mailto://contact.name@example.org" to fallback,
+            "https:///no-host.example.org" to fallback,
+        )
+        val device = FakeDeviceController(listOf(screen("Home")))
+        val model = Script { n, _ ->
+            if (n > cases.size) turn(call("finish"))
+            else turn(InputItem.FunctionCall("open$n", "open_uri", buildJsonObject { put("uri", cases[n - 1].first) }.toString()))
+        }
+        val events = loop(model, device).run(emptyList(), "Open links", false).toList()
+        assertEquals(cases.map { it.second }, events.filterIsInstance<AgentEvent.Acting>().map { it.description })
+        assertEquals(cases.map { "openUri(${it.first})" }, device.calls.filter { it.startsWith("openUri(") })
     }
 
     @Test fun aLinkLabelCannotTurnAFailedOpenIntoASuccessfulOutcome() = runTest {
