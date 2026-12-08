@@ -133,7 +133,7 @@ object AppGraph {
             ConnectorStore(read = { settings.readSecret(it) }, write = { k, v -> settings.writeSecret(k, v) }),
             log = { android.util.Log.w("Connectors", it) },
         )
-        runner = AgentRunner(app, settings, http, chats, uiVisible, usage, memories, memories, SqliteConversationSearch(app), connectors)
+        runner = AgentRunner(app, settings, http, chats, uiVisible, usage, memories, memories, SqliteConversationSearch(app), connectors, routes = memories)
         // A run the previous process died in left its question unanswered: say so in that conversation.
         val startedAt = System.currentTimeMillis()
         scope.launch {

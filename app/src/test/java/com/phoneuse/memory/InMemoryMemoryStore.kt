@@ -121,3 +121,35 @@ class InMemoryAppTipStore(private val now: () -> Long = { System.currentTimeMill
         synchronized(tips) { tips.clear() }
     }
 }
+
+class InMemoryAppRouteStore(private val now: () -> Long = { System.currentTimeMillis() }) : AppRouteStore {
+    private val routes = ArrayList<AppRoute>()
+    private var nextId = 1L
+
+    override suspend fun addRoute(task: String, actions: String, slots: Int, outline: String): Long = synchronized(routes) {
+        val t = MemoryStore.clean(task).take(AppRouteStore.MAX_TASK)
+        routes.removeAll { it.task.equals(t, ignoreCase = true) }
+        val r = AppRoute(nextId++, t, actions, slots, outline.take(AppRouteStore.MAX_OUTLINE), 0, 0, now())
+        routes += r
+        if (routes.size > AppRouteStore.MAX_ROUTES) {
+            routes.sortedWith(compareBy<AppRoute> { it.createdAt }.thenBy { it.id }).take(routes.size - AppRouteStore.MAX_ROUTES)
+                .forEach { routes.remove(it) }
+        }
+        r.id
+    }
+
+    override suspend fun topRoutes(query: String, n: Int): List<AppRoute> = synchronized(routes) { AppRoutes.rank(query, routes, n) }
+
+    override suspend fun route(id: Long): AppRoute? = synchronized(routes) { routes.firstOrNull { it.id == id } }
+
+    override suspend fun routeResult(id: Long, ok: Boolean): Unit = synchronized(routes) {
+        val i = routes.indexOfFirst { it.id == id }
+        if (i < 0) return
+        val r = routes[i]
+        when {
+            ok -> routes[i] = r.copy(uses = r.uses + 1, fails = 0, createdAt = now())
+            r.fails + 1 >= AppRouteStore.MAX_FAILS -> routes.removeAt(i)
+            else -> routes[i] = r.copy(fails = r.fails + 1)
+        }
+    }
+}

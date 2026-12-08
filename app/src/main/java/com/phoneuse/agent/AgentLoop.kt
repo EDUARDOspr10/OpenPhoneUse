@@ -85,7 +85,13 @@ sealed interface AgentEvent {
      * tips (an [AgentLoop] with appTips): the app it mostly worked in, the steps taken there (never typed text)
      * and finish's [summary].
      */
-    data class DeviceTaskDone(val packageName: String, val actions: List<String>, val summary: String = "") : AgentEvent
+    data class DeviceTaskDone(
+        val packageName: String,
+        val actions: List<String>,
+        val summary: String = "",
+        /** This run's route to replay next time, when it can be (see RouteRecorder); null otherwise. */
+        val route: RouteRecorder.Recorded? = null,
+    ) : AgentEvent
     data class Usage(val step: Int, val inputTokens: Int, val outputTokens: Int, val millis: Long, val cachedTokens: Int = 0) : AgentEvent
     /** [stayInApp]: the model's finish said the result is the other app on screen (see ReturnPolicy). */
     data class Finished(val summary: String, val stayInApp: Boolean = false) : AgentEvent
@@ -145,16 +151,23 @@ class AgentLoop(
     private val random: kotlin.random.Random = kotlin.random.Random.Default,
     /** Lets the model note what it saw after an action, on a model call the run already makes. */
     private val describePreviousStep: Boolean = true,
+    /**
+     * Saved routes (flows that worked, replayed in one step with run_route); null = none are offered or learned. A
+     * run that finishes well hands its own route to the runner with [AgentEvent.DeviceTaskDone].
+     */
+    private val routes: com.phoneuse.memory.AppRouteStore? = null,
 ) {
     private val helper = helperModel?.let { Helper(it, executor) }
 
     /**
-     * The tools offered to the main model: delegate whenever there is a helper, and the step note unless step
-     * notes are off. Neither is withdrawn mid-run (delegate answers with an error after the helper fails, and a note
-     * the run no longer asks for is ignored), so the tool list, and with it the prompt cache, never changes.
+     * The tools offered to the main model: delegate whenever there is a helper, the step note unless step notes
+     * are off, and run_route when routes are kept. None is withdrawn mid-run (delegate answers with an error after
+     * the helper fails, and a note the run no longer asks for is ignored), so the tool list, and with it the prompt
+     * cache, never changes.
      */
     private val tools = executor.specs
-        .filter { (it.name != "delegate" || helper != null) && (it.name != StepNoteModule.NAME || describePreviousStep) }
+        .filter { (it.name != "delegate" || helper != null) && (it.name != StepNoteModule.NAME || describePreviousStep) } +
+        listOfNotNull(RouteReplay.SPEC.takeIf { routes != null })
 
     /**
      * Runs one user [message] on top of the earlier conversation [history]. With [observeFirst] the current
@@ -211,6 +224,12 @@ class AgentLoop(
         val progress = StepProgress { emit(it) }
         val observations = StepObservations(describePreviousStep)
         note?.takeIf { it.isNotBlank() }?.let { input += InputItem.DeveloperText(it) }
+        // Routes that match the request, listed once before it.
+        routes?.let { r ->
+            val offered = runCatching { r.topRoutes(message, ROUTES_OFFERED) }.getOrDefault(emptyList())
+            // Its labels come from apps' screens: the user role, like app tips, never the developer's.
+            com.phoneuse.memory.AppRoutes.note(offered)?.let { input += InputItem.UserText(it) }
+        }
         input += InputItem.UserText(message, images)
         // Where the newest full screen tree is in the input and that screen; older ones are cut to a one-line digest.
         // Only results that carry a screen (ToolResult.screen) count, never text that merely looks like one.
@@ -224,10 +243,14 @@ class AgentLoop(
             }
             input += item
         }
-        // Where the run has been: a revisited screen says so (facts for the model to judge, no rules).
+        // Where the run has been: a revisited screen says so, and the same step going round in a loop is named,
+        // then refused (see ScreenJournal).
         val journal = ScreenJournal()
-        fun annotate(output: String, step: Int, action: String, screen: CompressedScreen?): String {
-            val seen = screen?.let { journal.revisit(step, action, it) } ?: return output
+        // This run's steps as a route to replay next time (see RouteRecorder).
+        val recorder = RouteRecorder()
+        fun annotate(output: String, step: Int, action: String, screen: CompressedScreen?, from: CompressedScreen? = null): String {
+            val seen = screen?.let { journal.revisit(step, action, it, from) } ?: return output
+            if ("\nLoop: " in seen) recorder.loopSeen()
             return ScreenJournal.withNote(output, seen)
         }
         // The latest screen the model has seen; null until it has seen one.
@@ -410,6 +433,19 @@ class AgentLoop(
                 // finish is reported once, by the Finished event below; a card shows itself.
                 val description = describe(call, current)
                 val tipDescription = if (Lang.korean) description else describe(call, current, korean = true)
+                // The same step on the same screen that already went round twice is not run a third time.
+                // A link's row shows its label and host, which different links share and one link can vary. The
+                // loop check and the journal name the link itself.
+                val journalAction = if (call.name == "open_uri") describe(call, current, chatLabel = false) else description
+                if (call.name in LOOP_GUARDED) {
+                    journal.loopRefusal(journalAction, current)?.let { refusal ->
+                        recorder.loopSeen()
+                        input += call
+                        addOutput(InputItem.FunctionOutput(call.callId, refusal), null)
+                        continue
+                    }
+                }
+                // A refused call did nothing, so it gets no row.
                 val actionId = if (call.name !in QUIET_TOOLS) progress.start(description) else null
 
                 val screenBefore = current
@@ -422,11 +458,17 @@ class AgentLoop(
                         continue
                     }
                     val r = runHelper(helper, call, step, progress, observations)
+                    recorder.step(call, screenBefore, Helper.output(r))
                     addOutput(InputItem.FunctionOutput(call.callId, annotate(Helper.output(r), step, description, r.screen)), r.screen)
                     r.screen?.let { current = it }
                     continue
                 }
-                val result = executor.execute(call, current, onFact = { progress.recordFact(actionId, it) })
+                val result = if (call.name == RouteReplay.TOOL && routes != null) {
+                    RouteReplay.run(call, current, routes, executor, recorder)
+                } else {
+                    executor.execute(call, current, onFact = { progress.recordFact(actionId, it) })
+                        .also { recorder.step(call, screenBefore, it.output) }
+                }
                 progress.complete(actionId, call.name, result, observations)
                 result.plan?.let { emit(AgentEvent.PlanUpdated(it)) }
                 // Debug builds only: arguments and outputs carry typed text, messages and screen contents.
@@ -437,7 +479,8 @@ class AgentLoop(
                 val overridden = result.finishedSummary != null && !steering.closeIfEmpty()
                 val output = if (overridden) NOT_FINISHED else result.output
                 input += call
-                addOutput(InputItem.FunctionOutput(call.callId, annotate(output, step, description, result.screen)), result.screen)
+                val from = screenBefore.takeIf { call.name in LOOP_GUARDED }
+                addOutput(InputItem.FunctionOutput(call.callId, annotate(output, step, journalAction, result.screen, from)), result.screen)
                 result.screenshot?.let { addImage(input, it) }
                 result.screen?.let { current = it }
                 result.card?.let { emit(AgentEvent.Card(it)) }
@@ -455,7 +498,9 @@ class AgentLoop(
                 if (appTips != null && result.finishedSummary != null && result.finishedOk && !overridden) {
                     // The app with the most actions; the later one on a tie.
                     actions.entries.toList().asReversed().maxWithOrNull(compareBy { it.value.size })
-                        ?.let { (pkg, list) -> emit(AgentEvent.DeviceTaskDone(pkg, list.toList(), result.finishedSummary)) }
+                        ?.let { (pkg, list) ->
+                            emit(AgentEvent.DeviceTaskDone(pkg, list.toList(), result.finishedSummary, route = recorder.route().takeIf { routes != null }))
+                        }
                 }
                 if (result.finishedSummary != null) {
                     if (overridden) {
@@ -755,14 +800,17 @@ class AgentLoop(
         }
     }
 
-    private fun describe(call: InputItem.FunctionCall, current: CompressedScreen?, korean: Boolean = Lang.korean): String {
+    /** [chatLabel] false names a link by its URI, as the model wrote it, instead of by the row's label and host. */
+    private fun describe(
+        call: InputItem.FunctionCall, current: CompressedScreen?, korean: Boolean = Lang.korean, chatLabel: Boolean = true,
+    ): String {
         val verb = VERBS[call.name]?.let { if (korean) it.second else it.first } ?: call.name
         val args = try {
             Json.parseToJsonElement(call.argumentsJson) as? JsonObject
         } catch (e: Exception) {
             null
         }
-        if (call.name == "open_uri") {
+        if (call.name == "open_uri" && chatLabel) {
             val label = openLinkLabel(args) ?: verb
             val uri = (args?.get("uri") as? JsonPrimitive)?.content.orEmpty()
             return openLinkHost(uri)?.let { "$label · $it" } ?: label
@@ -820,8 +868,17 @@ class AgentLoop(
         /** Actions that make up an app tip: the ones that change the screen. */
         val TIP_ACTIONS = setOf("tap", "long_press", "type_text", "scroll", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "batch")
 
+        /**
+         * Steps the loop check covers: single phone actions. A batch's description says too little to tell two
+         * batches apart, and waiting or reading the screen again may rightly repeat.
+         */
+        val LOOP_GUARDED = TIP_ACTIONS - "batch"
+
+        /** How many saved routes are listed at the start of a run. */
+        const val ROUTES_OFFERED = 3
+
         /** Actions that work inside an app, as opposed to only opening one. */
-        val WORK_TOOLS = TIP_ACTIONS - setOf("open_app", "open_uri") + "delegate"
+        val WORK_TOOLS = TIP_ACTIONS - setOf("open_app", "open_uri") + "delegate" + RouteReplay.TOOL
 
         /** Fields whose input must never be kept, even as a label. */
         val SECRET_FIELD = Regex("(?i)(?<![a-z])(otp|pin|passcode|password|passwd|cvc|cvv|code)(?![a-z])|인증|비밀번호|보안|코드")
@@ -854,6 +911,7 @@ class AgentLoop(
             "move_file" to ("Move file" to "파일 옮기기"), "move_files" to ("Move files" to "파일 여러 개 옮기기"),
             "copy_file" to ("Copy file" to "파일 복사"), "rename_file" to ("Rename file" to "이름 바꾸기"),
             "trash_files" to ("Move to trash" to "휴지통으로 옮기기"),
+            RouteReplay.TOOL to ("Saved route" to "저장된 경로"),
         )
     }
 }

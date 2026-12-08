@@ -106,7 +106,8 @@ class StepDescriptionLoopTest {
         try {
             for (korean in listOf(false, true)) {
                 Lang.korean = korean
-                val device = FakeDeviceController(listOf(screen("Results")))
+                // Each open lands on a new screen: the same link going nowhere would be a loop.
+                val device = FakeDeviceController((1..40).map { screen("Results $it") })
                 val model = Script { n, _ ->
                     if (n > labels.size) turn(call("finish"))
                     else turn(InputItem.FunctionCall("open$n", "open_uri", buildJsonObject {
@@ -584,5 +585,58 @@ class StepDescriptionLoopTest {
         assertNotNull(detail.uncertain)
         assertEquals(1, device.calls.count { it.startsWith("tap(") })
         assertEquals(1, model.inputs.size)
+    }
+
+    @Test fun aReplayedRouteGetsOneRowWithTheReplaysOutcome() = runTest {
+        val routes = com.phoneuse.memory.InMemoryAppRouteStore()
+        val id = routes.addRoute("Open A then B", """[{"tool":"tap","args":{"target":"A"}},{"tool":"tap","args":{"target":"B"}}]""", 0, "tap A → tap B")
+        fun button(label: String, top: Int) = UiNode(
+            0, listOf(top), "android.widget.Button", label, null, null, null, Bounds(0, top, 200, top + 100), clickable = true,
+        )
+        // Every read shows a new screen, so each replayed tap is seen to change something.
+        val pages = (1..40).map { n -> ScreenSnapshot("test.app", 1080, 2400, listOf(button("A", 100), button("B", 300), button("Page $n", 500))) }
+        val device = FakeDeviceController(pages)
+        val model = Script { n, _ ->
+            if (n == 1) turn(InputItem.FunctionCall("route", RouteReplay.TOOL, buildJsonObject { put("id", id) }.toString())) else turn(call("finish"))
+        }
+        val events = AgentLoop(model, ToolExecutor(device, FakeUserGate()), SteeringQueue(), routes = routes)
+            .run(emptyList(), "Open A then B", true).toList()
+        assertTrue(events.toString(), events.last() is AgentEvent.Finished)
+        val row = events.filterIsInstance<AgentEvent.Acting>().single()
+        assertEquals(if (Lang.korean) "저장된 경로" else "Saved route", row.description)
+        val detail = events.filterIsInstance<AgentEvent.StepDetail>().last { it.stepId == row.stepId }
+        assertEquals(ActionFact.Batch(2, 2, null, readable = true).detail(), detail.direct)
+    }
+
+    @Test fun theLoopGuardKnowsALinkByItsUriNotByItsRowLabel() = runTest {
+        val uri = "https://example.org/stuck"
+        val device = FakeDeviceController(listOf(screen("Home")))
+        val model = Script { n, _ ->
+            if (n > 4) turn(call("finish"))
+            else turn(InputItem.FunctionCall("open$n", "open_uri", buildJsonObject {
+                put("uri", uri)
+                put("label", "Attempt $n")
+            }.toString()))
+        }
+        val events = loop(model, device).run(emptyList(), "Open the link", false).toList()
+        assertTrue(events.toString(), events.last() is AgentEvent.Finished)
+        // The first open starts from no screen. Two rounds from the same screen follow, and the fourth is refused.
+        assertEquals(3, device.calls.count { it.startsWith("openUri(") })
+        val last = model.inputs.last().filterIsInstance<InputItem.FunctionOutput>().single { it.callId == "open4" }
+        assertTrue(last.output, last.output.startsWith("NOT RUN: loop."))
+    }
+
+    @Test fun aCallTheLoopGuardRefusesGetsNoRowAndNoObservationRequest() = runTest {
+        val device = FakeDeviceController(listOf(screen("Home")))
+        val model = Script { n, _ -> if (n <= 3) turn(call("tap")) else turn(call("finish")) }
+        val events = loop(model, device).run(emptyList(), "Tap it", true).toList()
+        assertTrue(events.toString(), events.last() is AgentEvent.Finished)
+        val refused = model.inputs.last().filterIsInstance<InputItem.FunctionOutput>().last { it.callId == "tap" }
+        assertTrue(refused.output, refused.output.startsWith("NOT RUN: loop."))
+        val rows = events.filterIsInstance<AgentEvent.Acting>()
+        assertEquals(2, rows.size)
+        for (row in rows) assertTrue(events.filterIsInstance<AgentEvent.StepDetail>().any { it.stepId == row.stepId })
+        // The refused call ran nothing, so the request after it asks for no note.
+        assertFalse(model.inputs.last().last() is InputItem.DeveloperText)
     }
 }

@@ -139,6 +139,8 @@ class AgentRunner(
     private val conversationSearch: ConversationSearch,
     /** Connected MCP servers and Google; their tools are added to each run. */
     private val connectors: Connectors? = null,
+    /** Saved routes, kept and offered under the same switch as app tips; null = none. */
+    private val routes: com.phoneuse.memory.AppRouteStore? = null,
 ) {
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.Default +
@@ -545,6 +547,7 @@ class AgentRunner(
                 } else {
                     null
                 },
+                routes = routes.takeIf { policy.appTips },
             )
             steps = st.runSteps
             steering = queue
@@ -762,6 +765,10 @@ class AgentRunner(
             val task = AppTips.task(tip.summary)
             if (e.tipsOn && answer != null && !e.cancelled && task != null && tip.actions.isNotEmpty()) {
                 guarded("app tip") { tips.add(tip.packageName, task, AppTips.steps(tip.actions)) }
+                val route = tip.route
+                if (routes != null && route != null) {
+                    guarded("app route") { routes.addRoute(task, route.actions.toString(), route.slots, route.outline) }
+                }
             }
         }
         val calls = e.modelCalls

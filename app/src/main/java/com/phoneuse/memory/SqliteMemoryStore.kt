@@ -48,7 +48,7 @@ object MemorySql {
  * [MemoryStore] and [AppTipStore] on chat.db. Memories are few and short; [observe] reads them all, while the
  * prompt path ([candidates]) only reads full-text matches plus the most recent ones.
  */
-class SqliteMemoryStore(private val db: ChatDb) : MemoryStore, AppTipStore {
+class SqliteMemoryStore(private val db: ChatDb) : MemoryStore, AppTipStore, AppRouteStore {
     constructor(context: Context) : this(ChatDb.get(context))
 
     private val version = MutableStateFlow(0L)
@@ -179,8 +179,63 @@ class SqliteMemoryStore(private val db: ChatDb) : MemoryStore, AppTipStore {
         write { w -> w.delete("memories", null, null) }
     }
 
+    /** App tips and the routes learned with them: both are what the app learned about working in apps. */
     override suspend fun deleteAllTips() {
-        write { w -> w.delete("app_tips", null, null) }
+        write { w ->
+            w.delete("app_tips", null, null)
+            w.delete("app_routes", null, null)
+        }
+    }
+
+    // ---- app routes -------------------------------------------------------------------------------
+
+    override suspend fun addRoute(task: String, actions: String, slots: Int, outline: String): Long = write { w ->
+        val t = MemoryStore.clean(task).take(AppRouteStore.MAX_TASK)
+        w.delete("app_routes", "lower(task) = lower(?)", arrayOf(t))
+        val id = w.insertOrThrow("app_routes", null, ContentValues().apply {
+            put("task", t)
+            put("actions", actions)
+            put("slots", slots)
+            put("outline", outline.take(AppRouteStore.MAX_OUTLINE))
+            put("created_at", System.currentTimeMillis())
+        })
+        // The ones saved or replayed longest ago go first (a replay moves created_at up, see routeResult).
+        w.execSQL(
+            "DELETE FROM app_routes WHERE id NOT IN " +
+                "(SELECT id FROM app_routes ORDER BY created_at DESC, id DESC LIMIT ${AppRouteStore.MAX_ROUTES})",
+        )
+        id
+    }
+
+    override suspend fun topRoutes(query: String, n: Int): List<AppRoute> = withContext(Dispatchers.IO) {
+        AppRoutes.rank(query, readRoutes(null), n)
+    }
+
+    override suspend fun route(id: Long): AppRoute? = withContext(Dispatchers.IO) { readRoutes(id).firstOrNull() }
+
+    override suspend fun routeResult(id: Long, ok: Boolean) {
+        write { w ->
+            if (ok) {
+                w.execSQL(
+                    "UPDATE app_routes SET uses = uses + 1, fails = 0, created_at = ? WHERE id = ?",
+                    arrayOf<Any>(System.currentTimeMillis(), id),
+                )
+            } else {
+                w.execSQL("UPDATE app_routes SET fails = fails + 1 WHERE id = ?", arrayOf<Any>(id))
+                w.delete("app_routes", "id = ? AND fails >= ?", arrayOf(id.toString(), AppRouteStore.MAX_FAILS.toString()))
+            }
+        }
+    }
+
+    private fun readRoutes(id: Long?): List<AppRoute> = db.readable.rawQuery(
+        "SELECT id, task, actions, slots, outline, uses, fails, created_at FROM app_routes" + if (id != null) " WHERE id = ?" else "",
+        if (id != null) arrayOf(id.toString()) else null,
+    ).use { c ->
+        buildList {
+            while (c.moveToNext()) {
+                add(AppRoute(c.getLong(0), c.getString(1), c.getString(2), c.getInt(3), c.getString(4), c.getInt(5), c.getInt(6), c.getLong(7)))
+            }
+        }
     }
 
     // ---- helpers ----------------------------------------------------------------------------------
