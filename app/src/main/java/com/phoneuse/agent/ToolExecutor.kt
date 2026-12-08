@@ -55,6 +55,33 @@ private class StepFail(message: String, val fact: ActionFact = ActionFact.Failed
 /** A downstream progress collector failed. Carry its exception through the device-error handlers, then rethrow it. */
 private class ProgressDeliveryFailed(val original: Exception) : CancellationException()
 
+/** Preserve a dispatched action across a failed readback, and propagate a failure delivering its progress. */
+internal suspend fun withActionFacts(
+    onFact: suspend (ActionFact) -> Unit,
+    run: suspend (suspend (ActionFact) -> Unit) -> ToolResult,
+): ToolResult {
+    var lastFact: ActionFact? = null
+    val result = try {
+        run { fact ->
+            if (fact === ActionFact.Interrupted && lastFact != null) return@run
+            lastFact = fact
+            try {
+                onFact(fact)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                throw ProgressDeliveryFailed(e)
+            }
+        }
+    } catch (e: ProgressDeliveryFailed) {
+        throw e.original
+    }
+    return when (result.fact) {
+        ActionFact.Failed, ActionFact.Interrupted -> lastFact?.let { result.copy(fact = it) } ?: result
+        else -> result
+    }
+}
+
 /** The element the model chose is no longer on the live screen [fresh]; nothing was done. */
 private class StaleTarget(val fresh: CompressedScreen, val fact: ActionFact = ActionFact.TargetChanged) : Exception("screen changed")
 private class WithheldScreen(val screen: CompressedScreen) : Exception("screen capture failed")
@@ -287,30 +314,11 @@ class ToolExecutor(
     ): ToolResult {
         helperCall = fromHelper
         if (call.name in DEVICE_TOOLS) actionSession = device.interruptions()
-        var lastFact: ActionFact? = null
         return try {
-            val result = executeInner(call, current) { fact ->
-                if (fact === ActionFact.Interrupted && lastFact != null) return@executeInner
-                lastFact = fact
-                try {
-                    onFact(fact)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    throw ProgressDeliveryFailed(e)
-                }
-            }
-            // A follow-up read can fail after the device accepted the input. Keep that direct fact in chat
-            // while returning the usual error to the model. A more specific result (e.g. submit failed) wins.
-            val fact = when (result.fact) {
-                ActionFact.Failed, ActionFact.Interrupted -> lastFact ?: result.fact
-                else -> result.fact
-            }
+            val result = withActionFacts(onFact) { record -> executeInner(call, current, record) }
             // Any output but the user's own answer, a memory tool's echo or the user's own contacts and alarms is text the user did not write.
             if (call.name !in userText) markThirdParty()
-            result.copy(deviceTool = call.name in DEVICE_TOOLS, fact = fact)
-        } catch (e: ProgressDeliveryFailed) {
-            throw e.original
+            result.copy(deviceTool = call.name in DEVICE_TOOLS)
         } finally {
             helperCall = false
         }
@@ -962,13 +970,12 @@ class ToolExecutor(
      * exactly, and no step carries the model's risk judgment, so the keyword checks decide alone: a replay never
      * clears a card the step would get from the keywords.
      */
-    suspend fun replayRoute(actions: JsonArray, current: CompressedScreen?): ToolResult {
+    suspend fun replayRoute(actions: JsonArray, current: CompressedScreen?, onFact: suspend (ActionFact) -> Unit = {}): ToolResult {
         actionSession = device.interruptions()
         val screen = current ?: requireVisible(readNow())
         replaying = true
         try {
-            // The row shows the finished replay's own fact, so no partial ones are published.
-            return batch(JsonObject(mapOf("actions" to actions)), screen, CallContext(screen) {}).copy(deviceTool = true)
+            return batch(JsonObject(mapOf("actions" to actions)), screen, CallContext(screen, onFact)).copy(deviceTool = true)
         } finally {
             replaying = false
         }

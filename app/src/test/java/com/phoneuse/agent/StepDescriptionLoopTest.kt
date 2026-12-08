@@ -608,6 +608,32 @@ class StepDescriptionLoopTest {
         assertEquals(ActionFact.Batch(2, 2, null, readable = true).detail(), detail.direct)
     }
 
+    @Test fun losingTheServiceAfterTheFirstRouteActionKeepsItsCountOnTheRouteRow() = runTest {
+        val routes = com.phoneuse.memory.InMemoryAppRouteStore()
+        val actions = """[{"tool":"tap","args":{"target":"A"}},{"tool":"tap","args":{"target":"B"}}]"""
+        val id = routes.addRoute("Open A then B", actions, 0, "tap A → tap B")
+        val device = FakeDeviceController(listOf(screen("A")))
+        device.snapshotHook = { snapshot ->
+            if (device.calls.any { it.startsWith("tap(") }) throw ServiceUnavailableException()
+            snapshot
+        }
+        val model = Script { _, _ ->
+            turn(InputItem.FunctionCall("route", RouteReplay.TOOL, buildJsonObject { put("id", id) }.toString()))
+        }
+        val events = AgentLoop(model, ToolExecutor(device, FakeUserGate()), SteeringQueue(), routes = routes)
+            .run(emptyList(), "Open A then B", true).toList()
+
+        assertTrue(events.toString(), events.last() is AgentEvent.Failed)
+        assertEquals(1, model.inputs.size)
+        assertEquals(1, device.calls.count { it.startsWith("tap(") })
+        val row = events.filterIsInstance<AgentEvent.Acting>().single()
+        val detail = events.filterIsInstance<AgentEvent.StepDetail>().last()
+        val partial = ActionFact.Batch(1, 2, null, readable = false)
+        assertEquals(row.stepId, detail.stepId)
+        assertEquals(partial.detail(), detail.direct)
+        assertEquals(partial.uncertain, detail.uncertain)
+    }
+
     @Test fun theLoopGuardKnowsALinkByItsUriNotByItsRowLabel() = runTest {
         val uri = "https://example.org/stuck"
         val device = FakeDeviceController(listOf(screen("Home")))

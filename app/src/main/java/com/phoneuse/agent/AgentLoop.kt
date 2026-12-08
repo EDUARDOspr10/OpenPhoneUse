@@ -463,10 +463,11 @@ class AgentLoop(
                     r.screen?.let { current = it }
                     continue
                 }
+                val onFact: suspend (ActionFact) -> Unit = { progress.recordFact(actionId, it) }
                 val result = if (call.name == RouteReplay.TOOL && routes != null) {
-                    RouteReplay.run(call, current, routes, executor, recorder)
+                    withActionFacts(onFact) { record -> RouteReplay.run(call, current, routes, executor, recorder, record) }
                 } else {
-                    executor.execute(call, current, onFact = { progress.recordFact(actionId, it) })
+                    executor.execute(call, current, onFact = onFact)
                         .also { recorder.step(call, screenBefore, it.output) }
                 }
                 progress.complete(actionId, call.name, result, observations)
