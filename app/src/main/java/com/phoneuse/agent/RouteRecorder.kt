@@ -154,7 +154,7 @@ class RouteRecorder {
         private val DROPPED = setOf("risk", "effect", "delete_scope", "user_authorized")
         private val FAILED = listOf("ERROR", "CANCELLED", "NOT RUN", "STOPPED")
         private val STEP_OK = Regex("""^\d+\. [a-z_]+: OK""")
-        private val SLOT = Regex("""\{\{(\d+)}}""")
+        private val SLOT = Regex("""\{\{(\d+)\}\}""")
 
         /**
          * [actions] with each `{{n}}` replaced by the n-th of [texts]; null when a slot has no text. Extra texts are
