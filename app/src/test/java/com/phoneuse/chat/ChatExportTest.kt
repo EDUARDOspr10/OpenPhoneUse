@@ -14,7 +14,7 @@ class ChatExportTest {
         val c = Conversation(3, "엄마 생신 선물", 1_000L)
         val messages = listOf(
             ChatMessage(1, 3, MessageRole.USER, "선물 추천해 줘", emptyList(), 1_000L),
-            ChatMessage(2, 3, MessageRole.ASSISTANT, "등산 스틱 어때요?", listOf(StepLog("검색")), 2_000L),
+            ChatMessage(2, 3, MessageRole.ASSISTANT, "등산 스틱 어때요?", listOf(StepLog("검색", "결과를 확인했어요.")), 2_000L),
         )
         val root = Json.parseToJsonElement(ChatExport.json(listOf(c to messages), 3_000L)).jsonObject
         val conv = root["conversations"]!!.jsonArray.single().jsonObject

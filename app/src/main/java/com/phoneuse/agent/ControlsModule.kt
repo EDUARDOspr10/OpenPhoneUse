@@ -3,6 +3,7 @@ package com.phoneuse.agent
 import com.phoneuse.model.ToolSpec
 import com.phoneuse.phone.ControlsTool
 import com.phoneuse.phone.MediaAction
+import com.phoneuse.phone.MediaRequest
 import com.phoneuse.phone.PhoneReply
 import com.phoneuse.phone.RingerMode
 import com.phoneuse.phone.VolumeStream
@@ -40,7 +41,13 @@ internal class ControlsModule(private val controls: ControlsTool?) : ToolModule 
                 }
                 "media_control" -> {
                     val action = args.requireStr("action")
-                    reply(io { c.media(action) })
+                    when (val request = withContext(Dispatchers.IO) { c.requestMedia(action) }) {
+                        is MediaRequest.Rejected -> reply(request.reply)
+                        is MediaRequest.Sent -> {
+                            context.recordFact(ActionFact.Dispatched(name, canObserve = false))
+                            reply(io { c.readMedia(request) })
+                        }
+                    }
                 }
                 "device_status" -> reply(io { c.status() })
                 else -> fail("unknown tool $name")
@@ -53,11 +60,33 @@ internal class ControlsModule(private val controls: ControlsTool?) : ToolModule 
     /** Binder calls, and media_control waits a moment for the player. */
     private suspend fun io(block: () -> PhoneReply): PhoneReply = withContext(Dispatchers.IO) { block() }
 
-    private fun reply(r: PhoneReply) = ToolResult(r.text, null, null, null)
+    private fun reply(r: PhoneReply) = ToolResult(r.text, null, null, null, fact = r.actionFact())
 
-    private fun fail(reason: String) = ToolResult("ERROR: $reason", null, null, null)
+    private fun fail(reason: String) = ToolResult("ERROR: $reason", null, null, null, fact = ActionFact.Failed)
 
     companion object {
+        /** The collapsed step describes the requested control. The expanded step gets the phone's readback. */
+        fun volumeLabel(args: JsonObject?, korean: Boolean): String {
+            val fallback = if (korean) "음량 설정" else "Set volume"
+            if (args == null) return fallback
+            return try {
+                val ringer = args.str("ringer")?.takeIf(String::isNotBlank)?.let { RingerMode.of(it) ?: return fallback }
+                if (args.int("percent") == null) {
+                    if (ringer == null) return fallback
+                    if (korean) "${ringer.label} 모드 설정" else "Set ringer to ${ringer.id}"
+                } else {
+                    val stream = VolumeStream.requested(args.str("stream")) ?: return fallback
+                    if (ringer == null) {
+                        if (korean) "${stream.label} 음량 설정" else "Set ${stream.id} volume"
+                    } else {
+                        if (korean) "${stream.label} 음량 및 벨 모드 설정" else "Set ${stream.id} volume and ringer mode"
+                    }
+                }
+            } catch (_: ArgException) {
+                fallback
+            }
+        }
+
         val SPECS: List<ToolSpec> = listOf(
             ToolSpec(
                 "flashlight",

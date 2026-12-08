@@ -2,6 +2,7 @@ package com.phoneuse.connectors
 
 import com.phoneuse.i18n.tr
 import com.phoneuse.agent.ConnectorTools
+import com.phoneuse.agent.ActionFact
 import com.phoneuse.agent.ToolResult
 import com.phoneuse.agent.UserGate
 import com.phoneuse.auth.AuthException
@@ -161,12 +162,15 @@ class Connectors(
                 // Server-chosen names go through the same cleaning as tool names, so the card cannot be dressed up.
                 val toolName = McpRegistry.part(tool.tool.name, "tool").take(NAME_PREVIEW)
                 if (!gate.confirm(category, "${tool.server.name} · $toolName: ${argsPreview(args)}")) {
-                    return ToolResult("CANCELLED by user", null, null, null)
+                    return ToolResult("CANCELLED by user", null, null, null, fact = ActionFact.Declined)
                 }
             }
             return try {
                 val result = registry.client(tool.server).callTool(tool.tool.name, args)
-                ToolResult(if (result.isError) "ERROR: ${result.text}" else result.text.ifEmpty { "OK" }, null, null, null)
+                ToolResult(
+                    if (result.isError) "ERROR: ${result.text}" else result.text.ifEmpty { "OK" }, null, null, null,
+                    fact = if (result.isError) ActionFact.Failed else ActionFact.Returned,
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -174,7 +178,7 @@ class Connectors(
             }
         }
 
-        private fun fail(reason: String) = ToolResult("ERROR: $reason", null, null, null)
+        private fun fail(reason: String) = ToolResult("ERROR: $reason", null, null, null, fact = ActionFact.Failed)
     }
 
     companion object {

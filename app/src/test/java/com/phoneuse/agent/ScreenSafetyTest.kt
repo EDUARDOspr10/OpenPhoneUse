@@ -58,6 +58,31 @@ class ScreenSafetyTest {
         assertTrue(gate.confirms.isEmpty())
     }
 
+    @Test fun confirmedTapUsesTheIndexOnTheScreenThatWasApproved() = runTest {
+        val delete = button("사진 삭제", 300)
+        val seen = ScreenSnapshot("com.app", 1080, 2400, listOf(delete))
+        val renumbered = seen.copy(roots = listOf(button("Details", 100), delete))
+        val (dev, gate, ex) = setup(renumbered)
+        val result = ex.execute(call("tap", """{"index":1}"""), TreeCompressor.compress(seen))
+        assertEquals(RiskCategory.DELETE, gate.confirms.single().first)
+        assertTrue(result.output, result.output.startsWith("OK"))
+        assertEquals(listOf("tap(200,330)"), dev.inner.calls.filter { it.startsWith("tap(") })
+    }
+
+    @Test fun relabelledControlIsNotTappedAfterApproval() = runTest {
+        val delete = button("Delete photo", 300)
+        val before = ScreenSnapshot("com.app", 1080, 2400, listOf(delete))
+        val after = before.copy(roots = listOf(delete.copy(text = "Show album details")))
+        val (dev, gate, ex) = setup(before)
+        dev.inner.snapshotHook = { if (gate.confirms.isEmpty()) before else after }
+
+        val result = ex.execute(call("tap", """{"index":1}"""), TreeCompressor.compress(before))
+
+        assertEquals(RiskCategory.DELETE, gate.confirms.single().first)
+        assertEquals(ActionFact.TargetMissing, result.fact)
+        assertTrue(dev.inner.calls.none { it.startsWith("tap(") })
+    }
+
     @Test fun englishAllowUsesTheConsentText() = runTest {
         val s = ScreenSnapshot("com.app", 1080, 2400, listOf(text("Notes wants to access your Google Account", 100), button("Cancel", 200), button("Allow", 300)))
         val (_, gate, ex) = setup(s)
@@ -87,6 +112,22 @@ class ScreenSafetyTest {
         dev.throwOnTap = true
         val r = ex.execute(call("tap", """{"index":1}"""), seen)
         assertTrue(r.output, r.output.startsWith("STOPPED: the user used voice input"))
+    }
+
+    @Test fun voiceDuringATapKeepsItsDispatchButCannotConfirmAChangedCheckbox() = runTest {
+        val toggle = button("Wi-Fi", 100).copy(checkable = true)
+        val before = screen.copy(roots = listOf(toggle))
+        val after = before.copy(roots = listOf(toggle.copy(checked = true)))
+        val (dev, _, ex) = setup(before)
+        val seen = ex.observe().screen
+        dev.voiceOnTap = true
+        dev.inner.snapshotHook = { if (dev.sessions > 0) after else before }
+
+        val result = ex.execute(call("tap", """{"index":1}"""), seen)
+        assertTrue(result.screen!!.elements.values.single().checked)
+        assertEquals(1, dev.inner.calls.count { it.startsWith("tap(") })
+        assertTrue(result.fact is ActionFact.Dispatched)
+        assertTrue(result.fact.uncertain != null && !result.fact.canObserve)
     }
 
     @Test fun voiceWhileCheckingTwoFingerTargetsStopsDispatch() = runTest {

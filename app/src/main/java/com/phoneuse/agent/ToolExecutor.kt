@@ -4,6 +4,7 @@ import com.phoneuse.i18n.tr
 import com.phoneuse.cards.CardSpec
 import com.phoneuse.chat.ForgottenMemory
 import com.phoneuse.chat.MemoryRef
+import com.phoneuse.chat.PlanRevision
 import com.phoneuse.files.FileTools
 import com.phoneuse.model.InputItem
 import com.phoneuse.model.ToolSpec
@@ -42,15 +43,47 @@ data class ToolResult(
     val remembered: MemoryRef? = null,
     /** A memory forget removed; the reply shows "잊었어요 · <text> [되돌리기]" for it. */
     val forgotten: ForgottenMemory? = null,
+    val fact: ActionFact = ActionFact.Unknown,
+    val plan: PlanRevision? = null,
 )
 
 /** Malformed or missing arguments; reported as "ERROR: invalid arguments: ...". */
 
 /** A step that could not be carried out; reported as "ERROR: ...". */
-private class StepFail(message: String) : Exception(message)
+private class StepFail(message: String, val fact: ActionFact = ActionFact.Failed) : Exception(message)
+
+/** A downstream progress collector failed. Carry its exception through the device-error handlers, then rethrow it. */
+private class ProgressDeliveryFailed(val original: Exception) : CancellationException()
+
+/** Preserve a dispatched action across a failed readback, and propagate a failure delivering its progress. */
+internal suspend fun withActionFacts(
+    onFact: suspend (ActionFact) -> Unit,
+    run: suspend (suspend (ActionFact) -> Unit) -> ToolResult,
+): ToolResult {
+    var lastFact: ActionFact? = null
+    val result = try {
+        run { fact ->
+            if (fact === ActionFact.Interrupted && lastFact != null) return@run
+            lastFact = fact
+            try {
+                onFact(fact)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                throw ProgressDeliveryFailed(e)
+            }
+        }
+    } catch (e: ProgressDeliveryFailed) {
+        throw e.original
+    }
+    return when (result.fact) {
+        ActionFact.Failed, ActionFact.Interrupted -> lastFact?.let { result.copy(fact = it) } ?: result
+        else -> result
+    }
+}
 
 /** The element the model chose is no longer on the live screen [fresh]; nothing was done. */
-private class StaleTarget(val fresh: CompressedScreen) : Exception("screen changed")
+private class StaleTarget(val fresh: CompressedScreen, val fact: ActionFact = ActionFact.TargetChanged) : Exception("screen changed")
 private class WithheldScreen(val screen: CompressedScreen) : Exception("screen capture failed")
 
 /**
@@ -236,6 +269,8 @@ class ToolExecutor(
 
     /** [DeviceController.interruptions] when the screen was last read; a newer count makes indices stale. */
     private var seenInterruptions: Int? = null
+    // A later re-read can belong to the user who took over the screen, even if it shows the same app.
+    private var actionSession: Int? = null
 
     /** The app the last open_app / open_route opened; its settle is short when that app was already in front. */
     private var launchedPackage: String? = null
@@ -273,29 +308,35 @@ class ToolExecutor(
      * [current] may be null; a tool that needs the screen then observes first. [fromHelper]: the delegate helper
      * made the call; its user_authorized never counts (it did not see what the user wrote).
      */
-    suspend fun execute(call: InputItem.FunctionCall, current: CompressedScreen?, fromHelper: Boolean = false): ToolResult {
+    suspend fun execute(
+        call: InputItem.FunctionCall, current: CompressedScreen?, fromHelper: Boolean = false,
+        onFact: suspend (ActionFact) -> Unit = {},
+    ): ToolResult {
         helperCall = fromHelper
+        if (call.name in DEVICE_TOOLS) actionSession = device.interruptions()
         return try {
-            executeInner(call, current).let {
-                // Any output but the user's own answer, a memory tool's echo or the user's own contacts and alarms is text the user did not write.
-                if (call.name !in userText) markThirdParty()
-                it.copy(deviceTool = call.name in DEVICE_TOOLS)
-            }
+            val result = withActionFacts(onFact) { record -> executeInner(call, current, record) }
+            // Any output but the user's own answer, a memory tool's echo or the user's own contacts and alarms is text the user did not write.
+            if (call.name !in userText) markThirdParty()
+            result.copy(deviceTool = call.name in DEVICE_TOOLS)
         } finally {
             helperCall = false
         }
     }
 
-    private suspend fun executeInner(call: InputItem.FunctionCall, current: CompressedScreen?): ToolResult =
+    private suspend fun executeInner(
+        call: InputItem.FunctionCall, current: CompressedScreen?, onFact: suspend (ActionFact) -> Unit,
+    ): ToolResult =
         try {
-            if (current != null && call.name in SCREEN_TOOLS && interruptedSinceRead()) return interrupted()
+            if (current != null && call.name in SCREEN_TOOLS && interruptedSinceRead()) return interrupted(onFact)
             val args = parseArgs(call.argumentsJson)
             if (call.name in TWO_FINGER_TOOLS) checkGestureTarget(args)
             if (current == null && call.name in SCREEN_TOOLS) markThirdParty()
             if (current == null && call.name in SCREEN_TOOLS && namesSpot(call.name, args)) {
                 // An element number or point chosen before any screen was seen (a guess, or one remembered from an
                 // earlier run) would hit whatever is there now: show the screen instead.
-                return screenResult("STOPPED: $UNSEEN Nothing was done.", refresh())
+                onFact(ActionFact.ScreenUnavailable)
+                return screenResult("STOPPED: $UNSEEN Nothing was done.", refresh()).copy(fact = ActionFact.ScreenUnavailable)
             }
             val screen = current ?: if (call.name in SCREEN_TOOLS) refresh() else null
             // An app that hides its screen from capture is never operated (see PROTECTED); leaving it is still allowed.
@@ -304,13 +345,14 @@ class ToolExecutor(
             ) {
                 throw WithheldScreen(screen)
             }
-            dispatch(call, args, screen)
+            dispatch(call, args, CallContext(screen, onFact))
         } catch (e: ScreenInterruptedException) {
-            interrupted()
+            interrupted(onFact)
         } catch (e: WithheldScreen) {
             withheldResult("STOPPED: nothing was done.\n\n# Screen\n", e.screen)
         } catch (e: StaleTarget) {
-            screenResult("STOPPED: $STALE Nothing was done.", e.fresh)
+            onFact(e.fact)
+            screenResult("STOPPED: $STALE Nothing was done.", e.fresh).copy(fact = e.fact)
         } catch (e: ServiceUnavailableException) {
             throw e
         } catch (e: CancellationException) {
@@ -318,21 +360,28 @@ class ToolExecutor(
         } catch (e: ArgException) {
             error("invalid arguments: ${e.message}")
         } catch (e: StepFail) {
-            error(e.message ?: "failed")
+            error(e.message ?: "failed").copy(fact = e.fact)
         } catch (e: Exception) {
             error(e.message ?: e.toString())
         }
 
     /** Routes the call to the first module that takes it (a module refuses a tool this run does not offer). */
-    private suspend fun dispatch(call: InputItem.FunctionCall, args: JsonObject, current: CompressedScreen?): ToolResult {
+    private suspend fun dispatch(call: InputItem.FunctionCall, args: JsonObject, context: ToolContext): ToolResult {
         val module = modules.firstOrNull { it.handles(call.name) } ?: return error("unknown tool ${call.name}")
-        return module.run(call.name, args, CallContext(current))
+        return module.run(call.name, args, context)
     }
 
-    private inner class CallContext(override val screen: CompressedScreen?) : ToolContext {
+    private inner class CallContext(
+        override val screen: CompressedScreen?, private val onFact: suspend (ActionFact) -> Unit,
+    ) : ToolContext {
+        override suspend fun recordFact(fact: ActionFact) = onFact(fact)
+
         override suspend fun settled(head: String, afterTool: String?, launched: String?): ToolResult {
             if (afterTool != null) launchedPackage = launched
-            return this@ToolExecutor.settled(head, afterTool)
+            recordFact(if (afterTool == null) ActionFact.Returned else dispatchedFact(afterTool))
+            val result = this@ToolExecutor.settled(head, afterTool)
+            return if (afterTool == null) result.copy(fact = ActionFact.Returned)
+                else result.copy(fact = dispatchedFact(afterTool, result))
         }
     }
 
@@ -349,10 +398,11 @@ class ToolExecutor(
                 "list_apps" -> listApps(args.str("query"))
                 "screenshot" -> screenshotTool()
                 "get_screen" -> observe()
-                "batch" -> batch(args, current ?: return error("no screen"))
+                "batch" -> batch(args, current ?: return error("no screen"), context)
                 in BATCH_TOOLS -> {
                     // The settle compares against the live screen the step acted on, when it read one.
-                    val result = runStep(name, args, current) ?: return cancelled()
+                    val result = runStep(name, args, current, onPartial = context::recordFact) ?: return cancelled()
+                    context.recordFact(dispatchedFact(name))
                     val clickedAt = clickFallback
                     val baseline = actedOn ?: current
                     var settled = settled(result, name, baseline)
@@ -367,7 +417,7 @@ class ToolExecutor(
                         }
                         if (unchanged(settled, baseline)) settled = settled.copy(output = NO_CHANGE_HEAD.replace("%s", result) + settled.output.removePrefix(result))
                     }
-                    settled
+                    settled.copy(fact = dispatchedFact(name, settled))
                 }
                 // delegate is AgentLoop's (its helper model); it never reaches the executor while offered.
                 else -> error("unknown tool $name")
@@ -382,6 +432,50 @@ class ToolExecutor(
      * the step compares against it.
      */
     private var actedOn: CompressedScreen? = null
+    private var tappedIndex: Int? = null
+
+    // Keep the identifying data in this run only. The key carried by the UI event has no screen content.
+    private data class TapTarget(val tool: String, val identity: Identity, val window: Int, val path: List<Int>, val viewId: String?, val session: Int?)
+    private var lastTap: TapTarget? = null
+    private var tapKey: Any? = null
+
+    /** A checked result can back a step observation only when Android completed the underlying screen read. */
+    internal fun canDescribeScreen(result: ToolResult): Boolean {
+        val screen = result.screen ?: return false
+        return actionSession == device.interruptions() && !screen.captureBlocked && lastRead?.tree?.truncated != true &&
+            (result.screenshot != null || screen.elements.isNotEmpty())
+    }
+
+    private fun dispatchedFact(tool: String, result: ToolResult? = null): ActionFact {
+        if (tool == "wait") return ActionFact.Waited
+        val after = result?.screen
+        val visible = result != null && canDescribeScreen(result)
+        if (visible && tool == "open_app" && launchedPackage != null && after?.packageName == launchedPackage)
+            return ActionFact.AppVisible
+        val index = tappedIndex
+        val before = actedOn
+        if (tool !in setOf("tap", "long_press") || index == null || before == null)
+            return ActionFact.Dispatched(tool, visible)
+        val oldNode = before.elements.getValue(index)
+        val id = identity(index, before) ?: return ActionFact.Dispatched(tool, visible)
+        val target = TapTarget(tool, id, oldNode.windowId, oldNode.path, oldNode.viewId, actionSession)
+        if (target != lastTap) tapKey = Any()
+        lastTap = target
+        if (visible && after != null && oldNode.checkable) {
+            val next = sameElement(index, before, after)?.let { after.elements[it] }
+            if (next != null && next.checkable && next.windowId == oldNode.windowId && next.path == oldNode.path &&
+                next.viewId == oldNode.viewId && next.checked != oldNode.checked)
+                return ActionFact.Checked(next.checked, tapKey)
+        }
+        val helperLabel = if (helperCall && visible && oldNode.visibleToUser && !containsPrivateField(oldNode)
+        ) before.labels[index]?.takeIf { it.isNotBlank() } else null
+        return ActionFact.Dispatched(tool, visible, tapKey, helperLabel)
+    }
+
+    // A container's displayed label can include its children's text. Never carry an input's contents with it.
+    private fun containsPrivateField(node: UiNode): Boolean =
+        node.editable || node.password || node.className?.endsWith("EditText") == true || isPasswordField(node) ||
+            isSensitiveField(node) || node.children.any(::containsPrivateField)
 
     /**
      * Where the last step clicked an element through accessibility without a real touch, when nothing had to be
@@ -409,18 +503,35 @@ class ToolExecutor(
         args: JsonObject,
         screenOrNull: CompressedScreen?,
         live: CompressedScreen? = null,
+        onPartial: suspend (ActionFact) -> Unit,
     ): String? {
         actedOn = null
+        tappedIndex = null
         clickFallback = null
         when (tool) {
             "tap", "long_press" -> {
                 val seen = need(screenOrNull)
-                val now = liveScreen(live)
-                val t = liveTarget(args, seen, now)
+                val before = liveScreen(live)
+                val initial = liveTarget(args, seen, before)
                 // A point, or an element with no label, is also judged by what is around it.
-                val judgeAround = args.int("index") == null || t.index?.let { now.fullLabels[it] }.isNullOrBlank()
-                val gate = allowed(tool, t.index, now, args, if (judgeAround) t.x to t.y else null)
+                val atPoint = args.int("index") == null
+                val judgeAround = atPoint || initial.index?.let { before.fullLabels[it] }.isNullOrBlank()
+                val gate = allowed(tool, initial.index, before, args, if (judgeAround) initial.x to initial.y else null)
                 if (gate == Gate.DENIED) return null
+                // A confirmation already re-read the screen. A change while the card was up precedes the tap.
+                val now = if (gate == Gate.PASSED) before else checkNotNull(lastRead).screen
+                val t = if (now === before) initial else {
+                    val fresh = if (atPoint) {
+                        if (!sameContact(initial.x, initial.y, before, now)) throw StaleTarget(now)
+                        pointTarget(initial.x, initial.y, now)
+                    } else indexedTarget(checkNotNull(initial.index), before, now)
+                    val oldNode = initial.index?.let { before.elements[it] }
+                    val newNode = fresh.index?.let { now.elements[it] }
+                    if (oldNode?.windowId != newNode?.windowId || oldNode?.path != newNode?.path ||
+                        oldNode?.viewId != newNode?.viewId || oldNode?.checked != newNode?.checked) throw StaleTarget(now)
+                    fresh
+                }
+                actedOn = now
                 // An element is clicked as itself first (works under the touch blocker); a point, or an element
                 // that cannot be clicked that way, gets a real touch.
                 val long = tool == "long_press"
@@ -429,6 +540,7 @@ class ToolExecutor(
                 if (clicked && !long && gate == Gate.PASSED) clickFallback = t.x to t.y
                 val ok = clicked || if (long) device.longPress(t.x, t.y) else device.tap(t.x, t.y)
                 if (!ok) throw StepFail("$tool failed")
+                tappedIndex = t.index
             }
             "type_text" -> {
                 val seen = need(screenOrNull)
@@ -451,7 +563,10 @@ class ToolExecutor(
                     return null
                 }
                 if (!device.setText(node, text)) throw StepFail("$tool failed")
-                if (args.bool("submit") == true && !device.imeEnter(node)) throw StepFail("$tool failed")
+                if (args.bool("submit") == true) {
+                    onPartial(ActionFact.Dispatched(tool, canObserve = false))
+                    if (!device.imeEnter(node)) throw StepFail("$tool failed", ActionFact.TextSubmitFailed)
+                }
             }
             "scroll" -> {
                 val direction = args.requireStr("direction")
@@ -686,21 +801,23 @@ class ToolExecutor(
      */
     private fun liveTarget(args: JsonObject, seen: CompressedScreen, now: CompressedScreen): Target {
         val index = args.int("index")
-        if (index != null) {
-            val live = liveIndex(index, seen, now)
-            val c = now.tapPoint(live)
-            return Target(c.first, c.second, live)
-        }
+        if (index != null) return indexedTarget(index, seen, now)
         val x = args.int("x")
         val y = args.int("y")
         if (x == null || y == null) throw ArgException("index or x and y required")
         return pointTarget(x, y, now)
     }
 
+    private fun indexedTarget(index: Int, seen: CompressedScreen, now: CompressedScreen): Target {
+        val live = liveIndex(index, seen, now)
+        val (x, y) = now.tapPoint(live)
+        return Target(x, y, live)
+    }
+
     /** The index on [now] of the element the model called [index] on [seen]; [StaleTarget] when it is gone. */
     private fun liveIndex(index: Int, seen: CompressedScreen, now: CompressedScreen): Int {
         element(index, seen)
-        return sameElement(index, seen, now) ?: throw StaleTarget(now)
+        return sameElement(index, seen, now) ?: throw StaleTarget(now, ActionFact.TargetMissing)
     }
 
     /**
@@ -853,11 +970,12 @@ class ToolExecutor(
      * exactly, and no step carries the model's risk judgment, so the keyword checks decide alone: a replay never
      * clears a card the step would get from the keywords.
      */
-    suspend fun replayRoute(actions: JsonArray, current: CompressedScreen?): ToolResult {
+    suspend fun replayRoute(actions: JsonArray, current: CompressedScreen?, onFact: suspend (ActionFact) -> Unit = {}): ToolResult {
+        actionSession = device.interruptions()
         val screen = current ?: requireVisible(readNow())
         replaying = true
         try {
-            return batch(JsonObject(mapOf("actions" to actions)), screen)
+            return batch(JsonObject(mapOf("actions" to actions)), screen, CallContext(screen, onFact)).copy(deviceTool = true)
         } finally {
             replaying = false
         }
@@ -866,7 +984,7 @@ class ToolExecutor(
     /** True while [replayRoute] runs. */
     private var replaying = false
 
-    private suspend fun batch(args: JsonObject, current: CompressedScreen): ToolResult {
+    private suspend fun batch(args: JsonObject, current: CompressedScreen, context: ToolContext): ToolResult {
         val actions = args["actions"] as? JsonArray ?: throw ArgException("actions must be an array")
         if (actions.isEmpty()) throw ArgException("actions is empty")
         // A gesture's coordinates refer to the initial screen. Reject a malformed batch before moving it.
@@ -878,23 +996,38 @@ class ToolExecutor(
             }
         }
         val lines = ArrayList<String>()
+        var sent = 0
+        var stop: ActionFact? = null
+        fun batchResult(result: ToolResult) =
+            result.copy(fact = ActionFact.Batch(sent, actions.size, stop, canDescribeScreen(result)))
         var working = current
         var finalScreen: CompressedScreen? = null
         // The last step that ran; the UI is settled after it before the next step and before the final read.
         var acted: String? = null
         for ((i, action) in actions.withIndex()) {
             val n = i + 1
-            val obj = action as? JsonObject ?: throw ArgException("action $n must be an object")
-            val tool = obj.requireStr("tool")
+            val obj = action as? JsonObject
+            if (obj == null) {
+                stop = ActionFact.Failed
+                return batchResult(error("invalid arguments: action $n must be an object"))
+            }
+            val tool = try {
+                obj.requireStr("tool")
+            } catch (e: ArgException) {
+                stop = ActionFact.Failed
+                return batchResult(error("invalid arguments: ${e.message}"))
+            }
             var stepArgs = obj["args"] as? JsonObject ?: JsonObject(emptyMap())
             // The helper only sees the text tree. It cannot use the visual transform tools indirectly via batch.
             if (tool !in BATCH_TOOLS || (helperCall && tool in TWO_FINGER_TOOLS)) {
+                stop = ActionFact.Failed
                 lines += "$n. $tool: ERROR: not allowed in batch"
                 break
             }
             try {
                 val target = stepArgs.str("target")?.takeIf { it.isNotBlank() && stepArgs.int("index") == null }
                 if (n >= 2 && interruptedSinceRead()) {
+                    stop = ActionFact.Interrupted
                     lines += "$n. $tool: STOPPED: $INTERRUPTED"
                     break
                 }
@@ -906,11 +1039,13 @@ class ToolExecutor(
                     val (seen, found) = awaitTarget(target, start, exact = replaying)
                     working = seen
                     if (found == null) {
+                        context.recordFact(ActionFact.Batch(sent, actions.size, ActionFact.TargetMissing, readable = false))
                         val result = screenResult("", seen)
+                        stop = if (result.screen?.captureBlocked == true) ActionFact.ScreenUnavailable else ActionFact.TargetMissing
                         val reason = if (result.screen?.captureBlocked == true) "screen capture failed"
                             else "timed out waiting for \"$target\""
                         lines += "$n. $tool: STOPPED: $reason"
-                        return result.copy(output = lines.joinToString("\n") + "\n\n" + result.output)
+                        return batchResult(result.copy(output = lines.joinToString("\n") + "\n\n" + result.output))
                     }
                     stepArgs = JsonObject(stepArgs + ("index" to JsonPrimitive(found)))
                 } else if (n >= 2) {
@@ -922,6 +1057,7 @@ class ToolExecutor(
                         // Indices refer to the screen the model saw; find that same element now.
                         val now = if (fresh.packageName == current.packageName) relocate(index, current, fresh) else null
                         if (now == null) {
+                            stop = ActionFact.TargetMissing
                             lines += "$n. $tool: STOPPED: screen changed at step $n"
                             finalScreen = fresh
                             break
@@ -930,21 +1066,29 @@ class ToolExecutor(
                     }
                     working = fresh
                 }
-                val result = runStep(tool, stepArgs, working, live = if (n >= 2 || target != null) working else null)
+                val result = runStep(tool, stepArgs, working, live = if (n >= 2 || target != null) working else null) { fact ->
+                    context.recordFact(ActionFact.Batch(sent, actions.size, fact, readable = false))
+                }
                 if (result == null) {
+                    stop = ActionFact.Declined
                     lines += "$n. $tool: CANCELLED by user"
                     break
                 }
                 lines += "$n. $tool: $result"
+                sent++
+                context.recordFact(ActionFact.Batch(sent, actions.size, null, readable = false))
                 acted = tool
                 actedOn?.let { working = it }
             } catch (e: ScreenInterruptedException) {
+                stop = ActionFact.Interrupted
                 lines += "$n. $tool: STOPPED: $INTERRUPTED"
                 break
             } catch (e: WithheldScreen) {
+                stop = ActionFact.ScreenUnavailable
                 lines += "$n. $tool: STOPPED: nothing was done."
-                return withheldResult(lines.joinToString("\n") + "\n\n# Screen\n", e.screen)
+                return batchResult(withheldResult(lines.joinToString("\n") + "\n\n# Screen\n", e.screen))
             } catch (e: StaleTarget) {
+                stop = e.fact
                 lines += "$n. $tool: STOPPED: $STALE"
                 finalScreen = e.fresh
                 break
@@ -953,14 +1097,17 @@ class ToolExecutor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ArgException) {
+                stop = ActionFact.Failed
                 lines += "$n. $tool: ERROR: invalid arguments: ${e.message}"
                 break
             } catch (e: Exception) {
+                stop = (e as? StepFail)?.fact ?: ActionFact.Failed
                 lines += "$n. $tool: ERROR: ${e.message ?: e.toString()}"
                 break
             }
         }
-        return screenResult(lines.joinToString("\n"), finalScreen ?: refresh(afterTool = acted, baseline = working))
+        if (stop != null) context.recordFact(ActionFact.Batch(sent, actions.size, stop, readable = false))
+        return batchResult(screenResult(lines.joinToString("\n"), finalScreen ?: refresh(afterTool = acted, baseline = working)))
     }
 
     /**
@@ -1010,13 +1157,13 @@ class ToolExecutor(
             query.isNullOrBlank() || it.label.contains(query, ignoreCase = true) ||
                 it.packageName.contains(query, ignoreCase = true)
         }
-        return ToolResult(apps.joinToString("\n") { "${it.label} (${it.packageName})" }, null, null, null)
+        return ToolResult(apps.joinToString("\n") { "${it.label} (${it.packageName})" }, null, null, null, fact = ActionFact.Returned)
     }
 
     private suspend fun screenshotTool(): ToolResult {
         if (!screenshots) return error("screenshots are off in settings (text only); use get_screen")
         val (screen, shot) = checkedScreen(readNow(), Capture.PLAIN)
-        return ToolResult("OK\n\n# Screen\n${screen.text}", screen, shot, null)
+        return ToolResult("OK\n\n# Screen\n${screen.text}", screen, shot, null, fact = ActionFact.Read)
     }
 
     // ---- results ------------------------------------------------------------------------------
@@ -1094,7 +1241,7 @@ class ToolExecutor(
         val prefix = if (head.isEmpty()) "# Screen\n" else "$head\n\n# Screen\n"
         return try {
             val (visible, image) = checkedScreen(screen, if (screenshots) Capture.MARKED else Capture.PROBE)
-            ToolResult(prefix + visible.text, visible, image, null)
+            ToolResult(prefix + visible.text, visible, image, null, fact = ActionFact.Read)
         } catch (e: WithheldScreen) {
             withheldResult(prefix, e.screen)
         }
@@ -1172,17 +1319,20 @@ class ToolExecutor(
             text, emptyMap(), emptyMap(), screen.packageName, emptyMap(),
             screen.displayWidth, screen.displayHeight, screen.density, captureBlocked = true,
         )
-        return ToolResult(prefix + text, masked, null, null)
+        return ToolResult(prefix + text, masked, null, null, fact = ActionFact.ScreenUnavailable)
     }
 
-    private fun error(reason: String) = ToolResult("ERROR: $reason", null, null, null)
+    private fun error(reason: String) = ToolResult("ERROR: $reason", null, null, null, fact = ActionFact.Failed)
 
-    private fun cancelled() = ToolResult("CANCELLED by user", null, null, null)
+    private fun cancelled() = ToolResult("CANCELLED by user", null, null, null, fact = ActionFact.Declined)
 
     private fun interruptedSinceRead(): Boolean = seenInterruptions.let { it != null && it != device.interruptions() }
 
     /** Nothing done: the screen the model aimed at may be gone; it gets the fresh screen to retry on. */
-    private suspend fun interrupted(): ToolResult = screenResult("STOPPED: $INTERRUPTED Nothing more was done; use the screen below.", refresh())
+    private suspend fun interrupted(onFact: suspend (ActionFact) -> Unit): ToolResult {
+        onFact(ActionFact.Interrupted)
+        return screenResult("STOPPED: $INTERRUPTED Nothing more was done; use the screen below.", refresh()).copy(fact = ActionFact.Interrupted)
+    }
 
     // ---- argument helpers ---------------------------------------------------------------------
 

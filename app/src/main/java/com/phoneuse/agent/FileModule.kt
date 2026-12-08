@@ -21,7 +21,7 @@ internal class FileModule(private val files: FileTools?, private val gate: UserG
     override val specs: List<ToolSpec> get() = SPECS
 
     override suspend fun run(name: String, args: JsonObject, context: ToolContext): ToolResult {
-        val tools = files ?: return fail("모든 파일 접근 권한이 필요해요")
+        val tools = files ?: return fail("모든 파일 접근 권한이 필요해요", ActionFact.Permission)
         return try {
             when (name) {
                 "list_dir" -> ok(tools.listDir(args.requireStr("path"), args.int("limit") ?: DEFAULT_LIST_LIMIT, args.int("offset") ?: 0))
@@ -30,16 +30,19 @@ internal class FileModule(private val files: FileTools?, private val gate: UserG
                 "file_info" -> ok(tools.info(args.requireStr("path")))
                 "mkdir" -> ok(tools.mkdir(args.requireStr("path")))
                 "move_file" -> ok(tools.move(args.requireStr("from"), args.requireStr("to")))
-                "move_files" -> ok(tools.moveMatching(args.requireStr("from_dir"), strings(args, "patterns"), args.requireStr("to_dir")))
+                "move_files" -> {
+                    val result = tools.moveMatchingResult(args.requireStr("from_dir"), strings(args, "patterns"), args.requireStr("to_dir"))
+                    ok(result.output, ActionFact.FilesMoved(result.moved, result.matched))
+                }
                 "copy_file" -> ok(tools.copy(args.requireStr("from"), args.requireStr("to")))
                 "rename_file" -> ok(tools.rename(args.requireStr("path"), args.requireStr("new_name")))
                 "trash_files" -> {
                     val paths = strings(args, "paths")
                     if (paths.isEmpty()) throw IllegalArgumentException("paths is empty")
                     if (!gate.confirm(RiskCategory.DELETE, trashSummary(paths))) {
-                        ToolResult("DECLINED by user", null, null, null)
+                        ToolResult("DECLINED by user", null, null, null, fact = ActionFact.Declined)
                     } else {
-                        ok(tools.trash(paths))
+                        moveToTrash(tools, paths)
                     }
                 }
                 else -> fail("unknown tool $name")
@@ -56,9 +59,19 @@ internal class FileModule(private val files: FileTools?, private val gate: UserG
             ?.map { (it as? JsonPrimitive)?.takeIf { p -> p !is JsonNull }?.content ?: throw IllegalArgumentException("$key must be strings") }
             ?: throw IllegalArgumentException("$key required")
 
-    private fun ok(output: String) = ToolResult(output, null, null, null)
+    private fun moveToTrash(tools: FileTools, paths: List<String>): ToolResult {
+        var moved: ActionFact? = null
+        return try {
+            val output = tools.trash(paths) { count, total -> moved = ActionFact.ItemsTrashed(count, total) }
+            ok(output, moved ?: ActionFact.Returned)
+        } catch (e: FileToolException) {
+            fail(e.message ?: "file error", moved ?: ActionFact.Failed)
+        }
+    }
 
-    private fun fail(reason: String) = ToolResult("ERROR: $reason", null, null, null)
+    private fun ok(output: String, fact: ActionFact = ActionFact.Returned) = ToolResult(output, null, null, null, fact = fact)
+
+    private fun fail(reason: String, fact: ActionFact = ActionFact.Failed) = ToolResult("ERROR: $reason", null, null, null, fact = fact)
 
     companion object {
         const val MAX_SHOWN = 5

@@ -2,9 +2,12 @@ package com.phoneuse.agent
 
 import com.phoneuse.phone.ControlsTool
 import com.phoneuse.phone.FakeControls
+import com.phoneuse.phone.PhoneOutcome
 import com.phoneuse.phone.RingerMode
 import com.phoneuse.phone.VolumeStream
 import com.phoneuse.screen.CompressedScreen
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.int
@@ -28,6 +31,21 @@ class ControlsModuleTest {
 
     private fun run(name: String, args: String = "{}", m: ControlsModule = module) =
         runBlocking { m.run(name, Json.parseToJsonElement(args).jsonObject, context) }
+
+    @Test
+    fun volumeLabelsNameOnlyTheControlsBeingSetInEachLanguage() {
+        fun label(args: String, korean: Boolean = false) = ControlsModule.volumeLabel(Json.parseToJsonElement(args).jsonObject, korean)
+        assertEquals("Set media volume", label("""{"percent":100}"""))
+        assertEquals("Set alarm volume", label("""{"stream":" Alarm ","percent":50}"""))
+        assertEquals("Set call volume", label("""{"stream":"call","percent":90}"""))
+        assertEquals("Set ring volume", label("""{"stream":"ring","percent":0}"""))
+        assertEquals("Set ringer to vibrate", label("""{"stream":"media","ringer":" Vibrate "}"""))
+        assertEquals("Set alarm volume and ringer mode", label("""{"stream":"alarm","percent":10,"ringer":"sound"}"""))
+        assertEquals("알람 음량 설정", label("""{"stream":"alarm","percent":50}""", korean = true))
+        assertEquals("무음 모드 설정", label("""{"ringer":"silent"}""", korean = true))
+        assertEquals("Set volume", label("""{"stream":"unrecognized","percent":5}"""))
+        assertEquals("Set volume", label("""{"percent":{}}"""))
+    }
 
     @Test
     fun offersNothingWithoutControls() {
@@ -76,6 +94,8 @@ class ControlsModuleTest {
 
         val next = run("media_control", """{"action":"next"}""")
         assertTrue(next.output, next.output.startsWith("OK: 다음 곡을 요청했어요"))
+        assertEquals(PhoneOutcome.mediaReadback(false).text, next.fact.detail())
+        assertTrue(next.fact.uncertain != null)
         assertEquals(listOf(87), source.keys)
 
         val status = run("device_status")
@@ -83,6 +103,23 @@ class ControlsModuleTest {
         // Plain text results: no screen, no card.
         assertNull(status.screen)
         assertNull(status.card)
+    }
+
+    @Test
+    fun mediaButtonIsPublishedOnTheCollectorBeforeWaitingForPlayback() = runBlocking {
+        var waits = 0
+        val controls = ControlsModule(ControlsTool(source) { waits++ })
+        val dispatched = flow<ActionFact> {
+            val progress = object : ToolContext by context {
+                override suspend fun recordFact(fact: ActionFact) = emit(fact)
+            }
+            controls.run("media_control", Json.parseToJsonElement("""{"action":"pause"}""").jsonObject, progress)
+            error("The collector should have stopped after the button was sent")
+        }.first()
+        assertTrue(dispatched is ActionFact.Dispatched)
+        assertEquals(PhoneOutcome.mediaReadback(null).text, dispatched.detail())
+        assertEquals(listOf(127), source.keys)
+        assertEquals(0, waits)
     }
 
     @Test

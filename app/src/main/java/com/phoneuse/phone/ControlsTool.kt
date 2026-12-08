@@ -17,6 +17,8 @@ enum class VolumeStream(val id: String, val label: String) {
 
     companion object {
         fun of(id: String): VolumeStream? = entries.firstOrNull { it.id == id }
+        internal fun requested(stream: String?): VolumeStream? =
+            if (stream.isNullOrBlank()) MEDIA else of(stream.trim().lowercase())
     }
 }
 
@@ -27,7 +29,7 @@ enum class RingerMode(val id: String, val label: String) {
     ;
 
     companion object {
-        fun of(id: String): RingerMode? = entries.firstOrNull { it.id == id }
+        fun of(id: String): RingerMode? = entries.firstOrNull { it.id.equals(id.trim(), ignoreCase = true) }
     }
 }
 
@@ -48,6 +50,11 @@ enum class MediaAction(val id: String, val keyCode: Int, val phrase: String) {
 
 /** What became of a torch change. */
 enum class TorchResult { DONE, NO_FLASH, IN_USE, FAILED }
+
+internal sealed interface MediaRequest {
+    data class Sent(val action: MediaAction) : MediaRequest
+    data class Rejected(val reply: PhoneReply.Failed) : MediaRequest
+}
 
 data class BatteryLevel(val percent: Int, val charging: Boolean)
 
@@ -101,7 +108,7 @@ class ControlsTool(
     private val pause: (Long) -> Unit = { Thread.sleep(it) },
 ) {
     fun flashlight(on: Boolean): PhoneReply = when (source.torch(on)) {
-        TorchResult.DONE -> PhoneReply.Ok(if (on) "OK: 손전등을 켰어요" else "OK: 손전등을 껐어요")
+        TorchResult.DONE -> PhoneReply.Ok(if (on) "OK: 손전등을 켰어요" else "OK: 손전등을 껐어요", outcome = PhoneOutcome.flashlightRequested(on))
         TorchResult.NO_FLASH -> PhoneReply.Failed("이 휴대폰에는 손전등(카메라 플래시)이 없어요")
         TorchResult.IN_USE -> PhoneReply.Failed("다른 앱이 카메라를 쓰고 있어 손전등을 바꿀 수 없어요. 카메라를 쓰는 앱을 닫고 다시 하세요.")
         TorchResult.FAILED -> PhoneReply.Failed("손전등을 바꾸지 못했어요")
@@ -109,51 +116,91 @@ class ControlsTool(
 
     /** Sets [stream]'s level to [percent] of its maximum and/or the ringer mode; a blank [stream] is media. */
     fun volume(stream: String?, percent: Int?, ringer: String?): PhoneReply {
-        val target = stream.wire()?.let { VolumeStream.of(it) ?: return PhoneReply.Failed("stream must be one of ${VolumeStream.entries.map { s -> s.id }}") }
-            ?: VolumeStream.MEDIA
-        val mode = ringer.wire()?.let { RingerMode.of(it) ?: return PhoneReply.Failed("ringer must be one of ${RingerMode.entries.map { m -> m.id }}") }
+        val target = VolumeStream.requested(stream)
+            ?: return PhoneReply.Failed("stream must be one of ${VolumeStream.entries.map { it.id }}")
+        val mode = ringer?.takeIf(String::isNotBlank)?.let {
+            RingerMode.of(it) ?: return PhoneReply.Failed("ringer must be one of ${RingerMode.entries.map { m -> m.id }}")
+        }
         if (percent == null && mode == null) return PhoneReply.Failed("percent or ringer required")
         if (percent != null && percent !in 0..100) return PhoneReply.Failed("percent must be 0-100")
         if (source.volumeFixed()) return PhoneReply.Failed("이 기기는 음량이 고정되어 있어 바꿀 수 없어요")
 
         var levelNow: String? = null
-        var ringerSet = false
+        var ringerBeforeFailure: PhoneOutcome? = null
+        var reportedLevel: Int? = null
+        var reportedRinger: RingerMode? = null
         try {
             if (mode != null) {
                 source.setRinger(mode)
-                val now = source.ringer()
-                if (now != null && now != mode) return PhoneReply.Failed("벨 모드가 바뀌지 않았어요 (지금: ${now.label}). $USE_QUICK_SETTINGS")
-                ringerSet = true
+                reportedRinger = read { source.ringer() }
+                if (reportedRinger != null && reportedRinger != mode) return PhoneReply.Failed(
+                    "벨 모드가 바뀌지 않았어요 (지금: ${reportedRinger.label}). $USE_QUICK_SETTINGS",
+                    PhoneOutcome.volumeReadback(null, null, mode, reportedRinger),
+                )
+                ringerBeforeFailure = PhoneOutcome.ringerBeforeVolumeFailure(mode, verified = reportedRinger == mode)
             }
             if (percent != null) {
-                val max = source.maxVolume(target)
-                if (max <= 0) return PhoneReply.Failed("${target.label} 음량을 읽지 못했어요")
+                val max = read { source.maxVolume(target) }?.takeIf { it > 0 } ?: return PhoneReply.Failed(
+                    "${target.label} 음량을 읽지 못했어요",
+                    ringerBeforeFailure,
+                )
                 val wanted = level(percent, max)
                 source.setVolume(target, wanted)
                 // Read back: the phone may keep a minimum (alarm, call) or refuse the change in its current mode.
-                val now = source.volume(target)
-                levelNow = "${target.label} 음량 ${percentOf(now, max)}% ($now/$max)" +
-                    if (now == wanted) "" else " — 요청한 $percent%와 달라요 (이 음량의 허용 범위나 지금 모드 때문일 수 있어요)"
+                val now = read { source.volume(target) }?.takeIf { it in 0..max }
+                levelNow = if (now == null) {
+                    "${target.label} 음량을 ${percent}%로 설정해 달라고 요청했지만 현재 음량을 확인하지 못했어요"
+                } else {
+                    reportedLevel = percentOf(now, max)
+                    "${target.label} 음량 ${reportedLevel}% ($now/$max)" +
+                        if (now == wanted) "" else " — 요청한 $percent%와 달라요 (이 음량의 허용 범위나 지금 모드 때문일 수 있어요)"
+                }
             }
         } catch (e: SecurityException) {
-            return PhoneReply.Failed(DND_BLOCKED + if (ringerSet) " (벨 모드는 ${mode?.label}(으)로 바꿨어요)" else "")
+            return PhoneReply.Failed(
+                DND_BLOCKED + when {
+                    ringerBeforeFailure == null -> ""
+                    reportedRinger == null -> " (벨 모드 변경을 요청했지만 현재 모드를 확인하지 못했어요)"
+                    else -> " (벨 모드는 ${reportedRinger.label}(으)로 바꿨어요)"
+                },
+                ringerBeforeFailure,
+            )
         }
         // The ringer is read last: a ring level of 0 or above 0 moves it too.
-        val ringerNow = if (mode == null) null else "벨 모드 ${(runCatching { source.ringer() }.getOrNull() ?: mode).label}"
-        return PhoneReply.Ok("OK: " + listOfNotNull(ringerNow, levelNow).joinToString(", "))
+        if (mode != null && percent != null) reportedRinger = read { source.ringer() }
+        val ringerNow = when {
+            mode == null -> null
+            reportedRinger == null -> "벨 모드 ${mode.label} 설정 요청 (현재 모드 확인 불가)"
+            else -> "벨 모드 ${reportedRinger.label}"
+        }
+        return PhoneReply.Ok(
+            "OK: " + listOfNotNull(ringerNow, levelNow).joinToString(", "),
+            outcome = PhoneOutcome.volumeReadback(reportedLevel, percent, mode, reportedRinger),
+        )
     }
 
     /**
      * Sends a media button. Nothing tells the app whether a player took it, so the reply says only that it was
      * asked for, plus whether sound is playing a moment later.
      */
-    fun media(action: String): PhoneReply {
-        val a = action.wire()?.let { MediaAction.of(it) } ?: return PhoneReply.Failed("action must be one of ${MediaAction.entries.map { it.id }}")
-        try {
+    fun media(action: String): PhoneReply = when (val request = requestMedia(action)) {
+        is MediaRequest.Sent -> readMedia(request)
+        is MediaRequest.Rejected -> request.reply
+    }
+
+    internal fun requestMedia(action: String): MediaRequest {
+        val a = action.wire()?.let { MediaAction.of(it) }
+            ?: return MediaRequest.Rejected(PhoneReply.Failed("action must be one of ${MediaAction.entries.map { it.id }}"))
+        return try {
             source.mediaKey(a.keyCode)
+            MediaRequest.Sent(a)
         } catch (e: RuntimeException) {
-            return PhoneReply.Failed("미디어 버튼을 보내지 못했어요")
+            MediaRequest.Rejected(PhoneReply.Failed("미디어 버튼을 보내지 못했어요"))
         }
+    }
+
+    internal fun readMedia(request: MediaRequest.Sent): PhoneReply {
+        val a = request.action
         pause(SETTLE_MS)
         val playing = runCatching { source.musicActive() }.getOrNull()
         val state = when {
@@ -163,7 +210,7 @@ class ControlsTool(
             playing -> " 지금 소리가 나고 있어요."
             else -> " 지금 나는 소리는 없어요."
         }
-        return PhoneReply.Ok("OK: ${a.phrase} 요청했어요 (플레이어가 받았는지는 알 수 없어요).$state")
+        return PhoneReply.Ok("OK: ${a.phrase} 요청했어요 (플레이어가 받았는지는 알 수 없어요).$state", outcome = PhoneOutcome.mediaReadback(playing))
     }
 
     /** The phone's state as compact JSON; a value the phone would not give is left out. */

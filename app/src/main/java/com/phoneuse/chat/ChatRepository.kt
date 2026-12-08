@@ -2,14 +2,15 @@ package com.phoneuse.chat
 
 import com.phoneuse.cards.CardSpec
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.update
-import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
-import java.util.concurrent.atomic.AtomicLong
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.put
 
 /** Stored conversations. Flows re-emit after every write; [conversations] is newest-updated first. */
 interface ChatRepository {
@@ -50,18 +51,32 @@ interface ChatRepository {
     }
 }
 
-/** steps_json: a JSON array of step texts. A value that does not parse reads as no steps. */
+/** Summary-only rows keep their original string format. Richer rows share the same steps_json column. */
 object StepsCodec {
-    private val serializer = ListSerializer(String.serializer())
-
-    fun encode(steps: List<StepLog>): String = Json.encodeToString(serializer, steps.map { it.text })
+    fun encode(steps: List<StepLog>): String = buildJsonArray {
+        for (step in steps) {
+            if (step.detail == null) add(step.text)
+            else addJsonObject {
+                put("text", step.text)
+                put("detail", step.detail)
+                step.observation?.let { put("observation", it) }
+            }
+        }
+    }.toString()
 
     fun decode(raw: String?): List<StepLog> {
         if (raw.isNullOrEmpty()) return emptyList()
-        return try {
-            Json.decodeFromString(serializer, raw).map { StepLog(it) }
-        } catch (e: Exception) {
-            emptyList()
+        val entries = runCatching { Json.parseToJsonElement(raw) }.getOrNull() as? JsonArray ?: return emptyList()
+        return entries.mapNotNull { entry ->
+            if (entry is JsonObject) {
+                val detail = entry["detail"].stringValue()?.takeIf(String::isNotBlank)
+                val observation = if (detail != null) entry["observation"].stringValue()?.takeIf(String::isNotBlank) else null
+                entry["text"].stringValue()?.let { StepLog(it, detail, observation) }
+            } else {
+                entry.stringValue()?.let { StepLog(it) }
+            }
         }
     }
+
+    private fun JsonElement?.stringValue() = (this as? JsonPrimitive)?.takeIf { it.isString }?.content
 }

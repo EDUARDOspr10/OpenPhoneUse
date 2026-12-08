@@ -20,12 +20,15 @@ import com.phoneuse.phone.ContactsSource
 import com.phoneuse.phone.ContactsTool
 import com.phoneuse.phone.PhotoRow
 import com.phoneuse.phone.PhotoSource
+import com.phoneuse.phone.PhoneOutcome
 import com.phoneuse.phone.PhotosTool
 import com.phoneuse.phone.Recipient
 import com.phoneuse.phone.RecipientResolver
 import com.phoneuse.phone.RunTrigger
 import com.phoneuse.risk.RiskCategory
 import com.phoneuse.screen.ScreenSnapshot
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -254,12 +257,32 @@ class PersonalToolsTest {
         gate.confirmResult = true
         val ok = run("set_alarm", """{"hour":7,"minute":0}""")
         assertTrue(ok.output, ok.output.startsWith("OK"))
+        assertEquals(PhoneOutcome.alarmVerified.text, ok.fact.detail())
+        assertNull(ok.fact.uncertain)
         assertEquals(listOf("7:0"), alarms)
         assertEquals(
             listOf(RiskCategory.CHANGE to AlarmTool.alarmSummary("07:00", emptyList(), "기상"), RiskCategory.CHANGE to AlarmTool.alarmSummary("07:00", emptyList(), "")),
             gate.confirms,
         )
         assertTrue(run("set_alarm", """{"hour":"seven","minute":0}""").output.startsWith("ERROR: invalid arguments"))
+    }
+
+    @Test
+    fun stoppingBeforeNativeVerificationKeepsTheAcceptedRequest() = runBlocking {
+        val cases = listOf(
+            InputItem.FunctionCall("alarm", "set_alarm", """{"hour":7,"minute":0}""") to PhoneOutcome.alarmRequested,
+            InputItem.FunctionCall("call", "call", """{"to":"01099998888"}""") to PhoneOutcome.callRequested,
+        )
+        for ((call, expected) in cases) {
+            val dispatched = flow {
+                ex.execute(call, null, onFact = { emit(it) })
+                error("The request must be published before verification finishes")
+            }.first()
+            assertEquals(expected.text, dispatched.detail())
+            assertTrue(dispatched.uncertain != null)
+        }
+        assertEquals(listOf("7:0"), alarms)
+        assertEquals(listOf("01099998888"), dialled)
     }
 
     @Test

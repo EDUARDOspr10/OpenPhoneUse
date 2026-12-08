@@ -1,5 +1,6 @@
 package com.phoneuse.connectors
 
+import com.phoneuse.agent.ActionFact
 import com.phoneuse.agent.FakeUserGate
 import com.phoneuse.auth.OAuthTokenSet
 import com.phoneuse.mcp.McpException
@@ -29,6 +30,7 @@ class ConnectorsTest {
     private val secrets = HashMap<String, String>()
     private val methods: MutableList<String> = Collections.synchronizedList(ArrayList())
     private var tokenStatus = 200
+    private var toolResult = """{"content":[{"type":"text","text":"done"}]}"""
 
     private fun store() = ConnectorStore(read = { secrets[it] }, write = { k, v -> if (v == null) secrets.remove(k) else secrets[k] = v })
 
@@ -54,7 +56,7 @@ class ConnectorsTest {
                         """{"tools":[{"name":"send_message","description":"Send a chat message"},
                            {"name":"search","description":"Find pages"}]}""",
                     )
-                    "tools/call" -> json("""{"content":[{"type":"text","text":"done"}]}""")
+                    "tools/call" -> json(toolResult)
                     else -> MockResponse().setResponseCode(204)
                 }
             }
@@ -81,6 +83,7 @@ class ConnectorsTest {
 
         val declined = tools.call("mcp__srv__send_message", JsonObject(mapOf("text" to JsonPrimitive("hi\nthere"))), gate)
         assertTrue(declined.output, declined.output.startsWith("CANCELLED"))
+        assertEquals(ActionFact.Declined, declined.fact)
         val (category, summary) = gate.confirms.single()
         assertEquals(RiskCategory.SEND, category)
         assertTrue(summary, summary.startsWith("srv · send_message: "))
@@ -106,6 +109,20 @@ class ConnectorsTest {
         assertFalse(Connectors.isAllowedUrl("https://user:pw@evil.com/mcp"))
         assertFalse(Connectors.isAllowedUrl("ftp://x"))
         assertFalse(Connectors.isAllowedUrl("mcp.notion.com"))
+    }
+
+    @Test fun lookupStatusComesFromTheServerFlagEvenWhenReturnedTextLooksLikeAnError() = runBlocking {
+        val tools = connectorsWith(mcp()).forRun()!!
+        val args = JsonObject(emptyMap())
+        toolResult = """{"content":[{"type":"text","text":"ERROR: private record"}]}"""
+        val lookup = tools.call("mcp__srv__search", args, FakeUserGate())
+        assertTrue(lookup.output.startsWith("ERROR"))
+        assertEquals(ActionFact.Returned, lookup.fact)
+        assertFalse(lookup.fact.detail().contains("private record"))
+        toolResult = """{"isError":true,"content":[{"type":"text","text":"private record"}]}"""
+        val failed = tools.call("mcp__srv__search", args, FakeUserGate())
+        assertEquals(ActionFact.Failed, failed.fact)
+        assertFalse(failed.fact.detail().contains("private record"))
     }
 
     @Test fun aServerThatFailsToAddIsRolledBack() = runBlocking {

@@ -55,6 +55,7 @@ class AlarmTool(
         minute: Int,
         label: String,
         days: List<DayOfWeek> = emptyList(),
+        onRequested: suspend () -> Unit = {},
         confirm: suspend (String) -> Boolean,
     ): PhoneReply {
         if (hour !in 0..23 || minute !in 0..59) return PhoneReply.Failed("hour must be 0-23 and minute 0-59")
@@ -67,19 +68,23 @@ class AlarmTool(
         // An alarm already due at that very minute looks the same afterwards, so it cannot prove the new one.
         val already = source.next()?.let { sameMinute(it, first) } == true
         if (!source.set(hour, minute, name, onDays)) return PhoneReply.Failed("알람을 맞출 시계 앱이 없어요")
+        onRequested()
         val what = listOfNotNull(onDays.takeIf { it.isNotEmpty() }?.let { daysText(it, korean = true) }, name.ifEmpty { null })
             .joinToString(", ").let { if (it.isEmpty()) "" else " ($it)" }
         if (already) {
             return PhoneReply.Ok(
                 "요청함: 시계 앱에 $time 알람을 맞춰 달라고 했어요$what. 같은 시각에 울릴 알람이 이미 있어서 새로 맞춰졌는지는 " +
                     "여기서 구분할 수 없어요. 다시 맞추지 말고, 요청했다는 것과 같은 시각의 알람이 이미 있었다는 것을 사용자에게 그대로 알려 주세요.",
+                outcome = PhoneOutcome.alarmRequested,
             )
         }
         var next: ZonedDateTime? = null
         repeat(VERIFY_TRIES) {
             wait(VERIFY_INTERVAL_MS)
             next = source.next()?.withZoneSameInstant(now().zone)
-            if (next?.let { sameMinute(it, first) } == true) return PhoneReply.Ok("OK: $time 알람을 맞췄어요$what")
+            if (next?.let { sameMinute(it, first) } == true) {
+                return PhoneReply.Ok("OK: $time 알람을 맞췄어요$what", outcome = PhoneOutcome.alarmVerified)
+            }
         }
         // Not seen. Never retry: the alarm may be there, and a second request makes a duplicate.
         val earlier = next?.takeIf { it.isBefore(first) }
@@ -87,11 +92,13 @@ class AlarmTool(
             return PhoneReply.Ok(
                 "요청함: 시계 앱에 $time 알람을 맞춰 달라고 했어요$what. 더 이른 알람(${hm(earlier.hour, earlier.minute)})이 먼저 울리기 때문에 " +
                     "맞춰졌는지는 여기서 확인할 수 없어요. 다시 맞추지 말고, 요청했다는 것과 확인은 못 했다는 것을 사용자에게 그대로 알려 주세요.",
+                outcome = PhoneOutcome.alarmRequested,
             )
         }
         return PhoneReply.Ok(
             "확인 못 함: 시계 앱에 $time 알람을 요청했지만 맞춰졌는지 확인하지 못했어요. 다시 맞추지 말고, " +
                 "사용자에게 시계 앱에서 확인해 달라고 하세요.",
+            outcome = PhoneOutcome.alarmRequested,
         )
     }
 
@@ -105,10 +112,11 @@ class AlarmTool(
         if (!source.timer(seconds, name)) return PhoneReply.Failed("타이머를 시작할 시계 앱이 없어요")
         val length = duration(seconds, korean = true)
         val named = if (name.isEmpty()) "" else " ($name)"
-        if (inFront) return PhoneReply.Ok("OK: $length 타이머를 시작했어요$named")
+        if (inFront) return PhoneReply.Ok("OK: $length 타이머를 시작했어요$named", outcome = PhoneOutcome.timerRequested)
         return PhoneReply.Ok(
             "요청함: 시계 앱에 $length 타이머를 시작해 달라고 했어요$named. 이 앱이 화면에 없을 때 보낸 요청이라 시작됐는지는 여기서 확인할 수 없어요. " +
                 "다시 시작하지 말고, 요청했다는 것과 확인은 못 했다는 것을 사용자에게 그대로 알려 주세요.",
+            outcome = PhoneOutcome.timerRequested,
         )
     }
 

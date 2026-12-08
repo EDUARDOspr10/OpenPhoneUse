@@ -43,6 +43,171 @@ class ToolExecutorTest {
 
     private val base = snap("A", "B", "결제하기", "D")
 
+    @Test fun tickingClockDoesNotProveThatTappingSearchWorked() = runTest {
+        val before = snap("Search", "10:00")
+        val after = snap("Search", "10:01")
+        val (dev, _, ex) = setup(before, after)
+        val result = ex.execute(call("tap", """{"index":1}"""), screenOf(before))
+        assertTrue(result.fact is ActionFact.Dispatched)
+        assertNotNull(result.fact.uncertain)
+        assertTrue(result.fact.canObserve)
+        assertEquals(2, dev.calls.count { it == "snapshot()" })
+    }
+
+    @Test fun aDispatchedTapIsReportedEvenWhenTheFollowingScreenReadLosesTheService() = runTest {
+        val (dev, _, ex) = setup()
+        dev.snapshotHook = { screen ->
+            if (dev.calls.any { it.startsWith("tap(") }) throw ServiceUnavailableException()
+            screen
+        }
+        val sent = mutableListOf<ActionFact>()
+        val failure = runCatching { ex.execute(call("tap", """{"index":1}"""), screenOf(base)) { sent += it } }.exceptionOrNull()
+        assertTrue(failure is ServiceUnavailableException)
+        assertTrue(sent.single() is ActionFact.Dispatched)
+        assertFalse(sent.single().canObserve)
+        assertNotNull(sent.single().uncertain)
+    }
+
+    @Test fun aDeniedActionNeverPublishesADispatch() = runTest {
+        val (_, gate, ex) = setup()
+        gate.confirmResult = false
+        val sent = mutableListOf<ActionFact>()
+        val result = ex.execute(call("tap", """{"index":3}"""), screenOf(base)) { sent += it }
+        assertTrue(sent.isEmpty())
+        assertEquals(ActionFact.Declined, result.fact)
+    }
+
+    @Test fun failureReadingTheScreenKeepsTheAcceptedActionAndTheOriginalToolError() = runTest {
+        val (dev, _, ex) = setup()
+        dev.snapshotHook = { screen ->
+            if (dev.calls.any { it.startsWith("tap(") }) error("private capture error")
+            screen
+        }
+        val result = ex.execute(call("tap", """{"index":1}"""), screenOf(base))
+        assertEquals("ERROR: private capture error", result.output)
+        assertTrue(result.fact is ActionFact.Dispatched)
+        assertNotNull(result.fact.uncertain)
+        assertFalse(result.fact.detail().contains("private"))
+        assertFalse(result.fact.canObserve)
+    }
+
+    @Test fun failureReadingTheFinalBatchScreenKeepsItsPartialCount() = runTest {
+        val (dev, _, ex) = setup()
+        dev.snapshotHook = { screen ->
+            if (dev.calls.any { it.startsWith("tap(") }) error("unavailable")
+            screen
+        }
+        val result = ex.execute(
+            call("batch", """{"actions":[{"tool":"tap","args":{"index":1}},{"tool":"finish"}]}"""), screenOf(base),
+        )
+        assertEquals("ERROR: unavailable", result.output)
+        val fact = result.fact as ActionFact.Batch
+        assertEquals(1, fact.sent)
+        assertEquals(2, fact.total)
+        assertFalse(fact.canObserve)
+    }
+
+    @Test fun decliningTheFirstBatchActionSurvivesLosingTheFinalScreen() = runTest {
+        val dev = FakeDeviceController(listOf(base))
+        val gate = object : UserGate by FakeUserGate() {
+            override suspend fun confirm(category: RiskCategory, summary: String): Boolean {
+                dev.unavailable = true
+                return false
+            }
+        }
+        val facts = mutableListOf<ActionFact>()
+        val batch = call("batch", """{"actions":[{"tool":"tap","args":{"index":3}}]}""")
+        val failure = runCatching { ToolExecutor(dev, gate).execute(batch, screenOf(base)) { facts += it } }.exceptionOrNull()
+        assertTrue(failure is ServiceUnavailableException)
+        val fact = facts.single() as ActionFact.Batch
+        assertEquals(0, fact.sent)
+        assertEquals(1, fact.total)
+        assertTrue(fact.detail().contains(ActionFact.Declined.detail()))
+        assertTrue(dev.calls.none { it.startsWith("tap(") })
+    }
+
+    @Test fun losingTheReplacementScreenPreservesTheStaleTargetReason() = runTest {
+        val changed = FakeDeviceController(listOf(snap("Replacement")))
+        val dev = object : DeviceController by changed {
+            override suspend fun markedScreenshot(marks: List<ScreenMark>): ByteArray? = throw ServiceUnavailableException()
+        }
+        val facts = mutableListOf<ActionFact>()
+        val executor = ToolExecutor(dev, FakeUserGate(), screenshots = true)
+        val failure = runCatching {
+            executor.execute(call("tap", """{"index":1}"""), screenOf(snap("Original"))) { facts += it }
+        }.exceptionOrNull()
+        assertTrue(failure is ServiceUnavailableException)
+        assertEquals(listOf(ActionFact.TargetMissing), facts)
+        assertTrue(changed.calls.none { it.startsWith("tap(") })
+    }
+
+    @Test fun abortingOrFailingTheCollectorStopsBeforeAnotherBatchAction() = runTest {
+        val actions = """{"actions":[{"tool":"tap","args":{"index":1}},{"tool":"press_key","args":{"key":"home"}}]}"""
+        val marker = IllegalStateException("collector failed")
+        val (dev, _, ex) = setup()
+        val failure = runCatching { ex.execute(call("batch", actions), screenOf(base)) { throw marker } }.exceptionOrNull()
+        assertTrue(failure === marker)
+        val first = kotlinx.coroutines.flow.flow {
+            ex.execute(call("batch", actions), screenOf(base)) { emit(it) }
+        }.first()
+        assertEquals(1, (first as ActionFact.Batch).sent)
+        assertTrue(dev.calls.none { it.startsWith("globalAction(") })
+    }
+
+    @Test fun submitFailureKeepsTheFactThatTextWasAlreadyEntered() = runTest {
+        val form = ScreenSnapshot("com.app", 1080, 2400, listOf(button("Search", 100, editable = true)))
+        val (dev, _, ex) = setup(form)
+        val interim = mutableListOf<ActionFact>()
+        val result = ex.execute(call("type_text", """{"index":1,"text":"private words","submit":true}"""), screenOf(form)) {
+            interim += it
+            dev.failAll = true // The following Enter fails after setText succeeded.
+        }
+        assertTrue(interim.single() is ActionFact.Dispatched)
+        assertEquals(ActionFact.TextSubmitFailed, result.fact)
+        assertFalse(result.fact.detail().contains("private words"))
+    }
+
+    @Test fun repeatKeyRequiresTheSameActualControlAndGesture() = runTest {
+        val (_, _, ex) = setup()
+        val first = ex.execute(call("tap", """{"index":1}"""), screenOf(base)).fact
+        val second = ex.execute(call("tap", """{"index":1}"""), screenOf(base)).fact
+        val other = ex.execute(call("tap", """{"index":2}"""), screenOf(base)).fact
+        val hold = ex.execute(call("long_press", """{"index":2}"""), screenOf(base)).fact
+        assertNotNull(first.repeatKey)
+        assertTrue(first.repeatKey === second.repeatKey)
+        assertFalse(second.repeatKey === other.repeatKey)
+        assertFalse(other.repeatKey === hold.repeatKey)
+    }
+
+    @Test fun aCheckableControlChangingStateIsDirectEvidence() = runTest {
+        val control = button("Wi-Fi", 100).copy(checkable = true, checked = false)
+        val before = base.copy(roots = listOf(control))
+        val after = before.copy(roots = listOf(control.copy(checked = true)))
+        val (_, _, ex) = setup(before, after)
+        val result = ex.execute(call("tap", """{"index":1}"""), screenOf(before))
+        assertTrue(result.fact is ActionFact.Checked)
+        assertNull(result.fact.uncertain)
+    }
+
+    @Test fun openAppVerifiesOnlyTheRequestedForegroundPackage() = runTest {
+        val (_, _, ex) = setup(base)
+        val requested = ex.execute(call("open_app", """{"package":"com.app"}"""), null).fact
+        val other = ex.execute(call("open_app", """{"package":"com.other"}"""), null).fact
+        assertEquals(ActionFact.AppVisible, requested)
+        assertNotNull(other.uncertain)
+    }
+
+    @Test fun aToggleThatChangedDuringConfirmationIsNotCreditedToTheTap() = runTest {
+        val control = button("결제하기", 100).copy(checkable = true)
+        val before = base.copy(roots = listOf(control))
+        val after = before.copy(roots = listOf(control.copy(checked = true)))
+        val (dev, gate, ex) = setup(before, after)
+        val result = ex.execute(call("tap", """{"index":1}"""), screenOf(before))
+        assertEquals(1, gate.confirms.size)
+        assertEquals(ActionFact.TargetChanged, result.fact)
+        assertTrue(dev.calls.none { it.startsWith("tap(") })
+    }
+
     private fun setup(
         vararg snaps: ScreenSnapshot = arrayOf(base),
     ): Triple<FakeDeviceController, FakeUserGate, ToolExecutor> {
@@ -123,6 +288,7 @@ class ToolExecutorTest {
         val (dev, _, ex) = setup()
         val r = ex.execute(call("tap", """{"index":9}"""), screenOf(base))
         assertEquals("ERROR: no element [9]", r.output)
+        assertEquals(ActionFact.Failed, r.fact)
         assertTrue(dev.calls.none { it.startsWith("tap") })
     }
 
@@ -131,6 +297,7 @@ class ToolExecutorTest {
         gate.confirmResult = false
         val r = ex.execute(call("tap", """{"index":3}"""), screenOf(base))
         assertEquals("CANCELLED by user", r.output)
+        assertEquals(ActionFact.Declined, r.fact)
         assertTrue(dev.calls.none { it.startsWith("tap") })
         assertEquals(1, gate.confirms.size)
         assertEquals(RiskCategory.MONEY, gate.confirms[0].first)
@@ -250,6 +417,7 @@ class ToolExecutorTest {
         val (dev, _, ex) = setup(pw)
         val r = ex.execute(call("type_text", """{"index":1,"text":"secret"}"""), screenOf(pw))
         assertEquals("ERROR: password field — use hand_to_user", r.output)
+        assertFalse(r.fact.detail().contains("secret"))
         assertTrue(dev.calls.none { it.startsWith("setText") })
     }
 
@@ -298,6 +466,10 @@ class ToolExecutorTest {
             screenOf(base),
         )
         assertTrue(r.output.contains("2. tap: STOPPED: screen changed at step 2"))
+        val fact = r.fact as ActionFact.Batch
+        assertEquals(1, fact.sent)
+        assertEquals(2, fact.total)
+        assertFalse(fact.canObserve)
         assertEquals(1, dev.calls.count { it.startsWith("tap") })
     }
 
@@ -307,6 +479,7 @@ class ToolExecutorTest {
         val r = ex.execute(call("screenshot", "{}"), screenOf(base))
         assertTrue(r.output, r.output.startsWith("STOPPED") && r.output.contains(ToolExecutor.PROTECTED))
         assertNull(r.screenshot)
+        assertEquals(ActionFact.ScreenUnavailable, r.fact)
     }
 
     @Test fun anAppThatBlocksCaptureIsNeitherReadNorTouched() = runTest {
@@ -519,7 +692,7 @@ class ToolExecutorTest {
                 "tap", "long_press", "type_text", "scroll", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri",
                 "list_apps", "screenshot", "wait", "batch", "ask_user", "hand_to_user", "finish",
                 "list_dir", "search_files", "file_info", "mkdir", "move_file", "move_files", "copy_file", "rename_file",
-                "trash_files", "get_screen", "show_card", "open_route", "delegate", "update_plan",
+                "trash_files", "get_screen", "show_card", "open_route", "delegate", "update_plan", "note_outcome",
             ),
             names.toSet(),
         )
@@ -838,6 +1011,9 @@ class ToolExecutorTest {
         // The first failure after a visible screen is withheld as a capture failure (see #31); the view never leaks.
         assertTrue(result.output, result.output.contains("Screen capture failed"))
         assertFalse(result.output.contains("Private view"))
+        assertTrue(result.fact is ActionFact.Dispatched)
+        assertFalse(result.fact.canObserve)
+        assertNotNull(result.fact.uncertain)
         assertNull(result.screenshot)
         val shots = dev.calls.count { it == "screenshot()" }
         dev.screenshotResult = byteArrayOf(1)
@@ -1031,6 +1207,7 @@ class ToolExecutorTest {
         assertEquals("휴지통으로 이동: a.txt", gate.confirms[0].second)
         assertFalse(r.output, r.output.startsWith("ERROR"))
         assertFalse(f.exists())
+        assertEquals(ActionFact.ItemsTrashed(1, 1), r.fact)
         assertFalse(r.deviceTool)
     }
 
@@ -1040,6 +1217,18 @@ class ToolExecutorTest {
         val arr = names.joinToString(",") { "\"$it\"" }
         ex.execute(call("trash_files", """{"paths":[$arr]}"""), screenOf(base))
         assertEquals("휴지통으로 이동: f1.txt, f2.txt, f3.txt, f4.txt, f5.txt(외 2개)", gate.confirms[0].second)
+    }
+
+    @Test fun trashRetainsTheMovedCountWhenALaterItemFails() = runTest {
+        val longName = "a".repeat(251) + ".txt"
+        val first = File(tmp.newFolder("first"), longName).apply { writeText("first") }
+        val second = File(tmp.newFolder("second"), longName).apply { writeText("second") }
+        val (_, _, executor) = withFiles()
+        val result = executor.execute(call("trash_files", """{"paths":["first/$longName","second/$longName"]}"""), null)
+        assertTrue(result.output.startsWith("ERROR"))
+        assertEquals(ActionFact.ItemsTrashed(1, 2), result.fact)
+        assertFalse(first.exists())
+        assertTrue(second.exists())
     }
 
     @Test fun trashSummaryLimitsToFivePathsInEnglish() = runTest {
@@ -1062,6 +1251,7 @@ class ToolExecutorTest {
         gate.confirmResult = false
         val r = ex.execute(call("trash_files", """{"paths":["a.txt"]}"""), screenOf(base))
         assertEquals("DECLINED by user", r.output)
+        assertEquals(ActionFact.Declined, r.fact)
         assertTrue(f.exists())
     }
 
@@ -1298,6 +1488,9 @@ class ToolExecutorTest {
         val (_, gate, ex) = withFiles()
         val r = ex.execute(call("move_files", """{"from_dir":"","patterns":["*.pdf"],"to_dir":"문서"}"""), null)
         assertEquals("moved 3 of 3 to 문서", r.output)
+        assertEquals(ActionFact.FilesMoved(3, 3), r.fact)
+        val empty = ex.execute(call("move_files", """{"from_dir":"","patterns":["*.pdf"],"to_dir":"문서"}"""), null)
+        assertEquals(ActionFact.FilesMoved(0, 0), empty.fact)
         assertEquals(0, gate.confirms.size)
     }
 

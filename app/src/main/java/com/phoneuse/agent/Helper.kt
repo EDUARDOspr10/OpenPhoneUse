@@ -45,11 +45,13 @@ class Helper(private val model: ModelClient, private val executor: ToolExecutor)
      * [interrupted] is checked before each step: true (the user sent a new instruction) ends the helper at once,
      * so the main model reads it.
      */
-    suspend fun run(
+    internal suspend fun run(
         task: String,
         doneWhen: String?,
         maxSteps: Int,
-        onAction: suspend (InputItem.FunctionCall, CompressedScreen?) -> Unit,
+        onAction: suspend (InputItem.FunctionCall, CompressedScreen?) -> Int,
+        progress: StepProgress,
+        observations: StepObservations,
         onUsage: suspend (Usage) -> Unit,
         interrupted: () -> Boolean = { false },
         random: kotlin.random.Random = kotlin.random.Random.Default,
@@ -81,6 +83,8 @@ class Helper(private val model: ModelClient, private val executor: ToolExecutor)
                 return Result(false, "helper unavailable (${e.message}); do this yourself", current, scrolls, step - 1)
             }
             turn.usage?.let { onUsage(it) }
+            // A reference is for the turn right after an action. The helper is never sent one, so its own turn spends it.
+            observations.clear()
             input += turn.reasoning
             turn.text?.let { lastText = it; input += InputItem.AssistantText(it) }
             if (turn.calls.isEmpty()) return Result(true, turn.text ?: "(no report)", current, scrolls, step)
@@ -104,8 +108,9 @@ class Helper(private val model: ModelClient, private val executor: ToolExecutor)
                 sendBackUnrun()
                 continue
             }
-            onAction(call, current)
-            val result = executor.execute(call, current, fromHelper = true)
+            val id = onAction(call, current)
+            val result = executor.execute(call, current, fromHelper = true, onFact = { progress.recordFact(id, it) })
+            progress.complete(id, call.name, result, observations, imageSent = false)
             var out = result.output
             result.screen?.let { screen ->
                 // Only the newest screen stays in full, as in the main loop; a revisit says so.

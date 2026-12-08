@@ -55,8 +55,9 @@ internal object RouteReplay {
         routes: AppRouteStore,
         executor: ToolExecutor,
         recorder: RouteRecorder,
+        onFact: suspend (ActionFact) -> Unit,
     ): ToolResult {
-        fun error(text: String) = ToolResult("ERROR: $text", null, null, null)
+        fun error(text: String) = ToolResult("ERROR: $text", null, null, null, fact = ActionFact.Failed)
         val args = runCatching { Json.parseToJsonElement(call.argumentsJson).jsonObject }.getOrNull() ?: return error("invalid arguments")
         val id = (args["id"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: return error("id required")
         val route = routes.route(id) ?: return error("no saved route $id")
@@ -66,7 +67,7 @@ internal object RouteReplay {
         val actions = RouteRecorder.fill(template, texts)
             ?: return error("route $id needs ${route.slots} text${if (route.slots == 1) "" else "s"} in texts")
         val result = try {
-            executor.replayRoute(actions, current)
+            executor.replayRoute(actions, current, onFact)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: ServiceUnavailableException) {

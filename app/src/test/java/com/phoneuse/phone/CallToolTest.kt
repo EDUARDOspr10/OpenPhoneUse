@@ -38,6 +38,8 @@ class CallToolTest {
     fun callsAfterTheCardSaysYes() {
         val r = call("김민수")
         assertTrue(r.text, r is PhoneReply.Ok && r.text.startsWith("OK: 김민수 (01012345678)에 전화를 걸고 있어요"))
+        assertEquals(PhoneOutcome.callStarted.text, r.outcome?.text)
+        assertEquals(false, r.outcome?.unverified)
         assertEquals(listOf(CallTool.confirmSummary(Recipient.Found("01012345678", "김민수", "김민수"))), asked)
         assertEquals(listOf("01012345678"), dialled)
     }
@@ -94,6 +96,8 @@ class CallToolTest {
         connects = false
         val r = call("01012345678")
         assertTrue(r.text, r is PhoneReply.Ok && r.text.startsWith("확인 못 함") && "다시 걸지 말고" in r.text)
+        assertEquals(PhoneOutcome.callRequested.text, r.outcome?.text)
+        assertEquals(true, r.outcome?.unverified)
         assertEquals(listOf("01012345678"), dialled)
         assertEquals(8, waits)
     }

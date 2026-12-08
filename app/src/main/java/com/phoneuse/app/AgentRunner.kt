@@ -251,7 +251,7 @@ class AgentRunner(
     @Volatile private var finishing = false
     @Volatile private var steering: SteeringQueue? = null
     @Volatile private var session: OverlaySession? = null
-    @Volatile private var steps: MutableList<StepLog>? = null
+    @Volatile private var steps: RunSteps? = null
 
     /**
      * Sends [text] to [conversationId], or to a new conversation titled with its first 30 characters when null.
@@ -322,7 +322,7 @@ class AgentRunner(
         if (finishing || job?.isActive != true) return false
         val queue = steering ?: return false
         if (!queue.post(text)) return false
-        steps?.let { publishStep(it, tr("Me: $text", "나: $text")) }
+        steps?.append(tr("Me: $text", "나: $text"))
         session?.addLine(tr("Me: $text", "나: $text"))
         return true
     }
@@ -340,7 +340,7 @@ class AgentRunner(
         // A Stop used to abort the process here (ART: 'divide by zero' with a pending JobCancellationException)
         // while this cleanup sat at the end of the very large body, so nothing was saved, the chat never came
         // back and the running-task notification stayed.
-        val st = RunState()
+        val st = RunState(RunSteps { _liveSteps.value = it })
         try {
             runBody(st, conversationId, text, source, overlay, attachments, routine, suggested)
         } finally {
@@ -351,7 +351,7 @@ class AgentRunner(
                 endRun(
                     EndOfRun(
                         overlay, st.progress, st.conversation, st.reply, st.sources, st.searchCount(),
-                        st.usedMemories, st.remembered.toList(), st.forgotten.toList(), st.runSteps.toList(), st.runCards.toList(),
+                        st.usedMemories, st.remembered.toList(), st.forgotten.toList(), st.runSteps.finish(), st.runCards.toList(),
                         st.runExecutor?.thirdPartySeen == true, st.cancelled, source, st.learned, st.tipsOn, st.modelCalls.get(),
                         st.deviceUsed, st.stayInApp, st.outcome, st.runTitle, routine, st.serviceLost.get(), st.failureCode,
                     ),
@@ -575,9 +575,12 @@ class AgentRunner(
                         st.deviceUsed = true
                         if (!engage()) throw NoServiceException()
                     }
-                    is AgentEvent.Acting -> publishStep(st.runSteps, event.description)
+                    is AgentEvent.Acting -> st.runSteps.append(event.description, event.stepId)
+                    is AgentEvent.PlanUpdated -> st.runSteps.append(event.plan.asStep())
+                    is AgentEvent.StepDetail -> st.runSteps.result(event.stepId, event.direct, event.uncertain)
+                    is AgentEvent.StepObserved -> st.runSteps.observed(event.stepId, event.observation)
                     // This text was also streamed as deltas; it is kept once, as a step.
-                    is AgentEvent.Log -> publishStep(st.runSteps, event.text)
+                    is AgentEvent.Log -> st.runSteps.append(event.text)
                     is AgentEvent.Card -> st.runCards += event.card
                     is AgentEvent.Remembered -> st.remembered += event.memory
                     is AgentEvent.Forgot -> st.forgotten += event.memory
@@ -644,14 +647,6 @@ class AgentRunner(
         }
     }
 
-    /** Adds a step line and publishes the list; the run thread and steer() both go through the list's lock. */
-    private fun publishStep(list: MutableList<StepLog>, line: String) {
-        synchronized(list) {
-            list += StepLog(line)
-            _liveSteps.value = list.toList()
-        }
-    }
-
     /** Stores the run's user message; a conversation gone meanwhile is replaced by a new one, which the run follows. */
     private suspend fun storeUserMessage(conversationId: Long, text: String, attachments: List<Attachment>, thirdParty: Boolean): Long {
         val stored = ConversationStart.storeUserMessage(
@@ -665,12 +660,11 @@ class AgentRunner(
     }
 
     /** One run's state, filled in by [runBody] and read by run()'s end; fields, not locals of the very large body. */
-    private class RunState {
+    private class RunState(val runSteps: RunSteps) {
         @Volatile var cancelled = false
         @Volatile var conversation: Long? = null
         // The assistant reply stored when the run ends; null stores nothing.
         @Volatile var reply: String? = null
-        val runSteps: MutableList<StepLog> = Collections.synchronizedList(ArrayList())
         // Cards shown during this run; they are stored with its reply, in order.
         val runCards: MutableList<CardSpec> = Collections.synchronizedList(ArrayList())
         val serviceLost = AtomicBoolean(false)
