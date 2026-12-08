@@ -96,6 +96,29 @@ class ToolExecutorTest {
         assertTrue(r.output, r.output.startsWith("OK (no visible change)"))
     }
 
+    // A replayed route has no risk judgment of its own: a weak keyword still asks, as the keywords alone decide.
+    @Test fun aReplayedStepOnAWeakKeywordStillAsks() = runTest {
+        val s = snap("주문", "B")
+        val dev = FakeDeviceController(listOf(s))
+        val gate = FakeUserGate().apply { confirmResult = false }
+        val ex = ToolExecutor(dev, gate, inlineRisk = true)
+        val actions = kotlinx.serialization.json.Json.parseToJsonElement("""[{"tool":"tap","args":{"target":"주문"}}]""") as kotlinx.serialization.json.JsonArray
+        val r = ex.replayRoute(actions, screenOf(s))
+        assertEquals(1, gate.confirms.size)
+        assertTrue(r.output, r.output.contains("CANCELLED by user"))
+        assertTrue(dev.calls.none { it.startsWith("tap(") })
+    }
+
+    @Test fun aReplayFindsOnlyTheExactLabel() = runTest {
+        val s = snap("예약하기", "B")
+        val dev = FakeDeviceController(listOf(s))
+        val ex = ToolExecutor(dev, FakeUserGate())
+        val actions = kotlinx.serialization.json.Json.parseToJsonElement("""[{"tool":"tap","args":{"target":"예약"}}]""") as kotlinx.serialization.json.JsonArray
+        val r = ex.replayRoute(actions, screenOf(s))
+        assertTrue(r.output, r.output.contains("STOPPED: timed out waiting for"))
+        assertTrue(dev.calls.none { it.startsWith("tap(") })
+    }
+
     @Test fun tapUnknownIndexErrorsWithoutTapping() = runTest {
         val (dev, _, ex) = setup()
         val r = ex.execute(call("tap", """{"index":9}"""), screenOf(base))

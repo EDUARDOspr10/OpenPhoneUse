@@ -800,7 +800,7 @@ class ToolExecutor(
             }
         }
         // The model's own declaration may add risk or clear a weak keyword hit; without one the keywords decide alone.
-        val judgment = if (inlineRisk && RiskJudge.judges(tool, screen.packageName)) RiskJudge.fromArgs(args) else null
+        val judgment = if (inlineRisk && !replaying && RiskJudge.judges(tool, screen.packageName)) RiskJudge.fromArgs(args) else null
         val cat = RiskCombine.combine(match, judgment) ?: return null
         val needsConfirm = when (cat) {
             RiskCategory.SEND -> tool in TWO_FINGER_TOOLS || !userAuthorized(args, screen, index.takeIf { typed != null }, typed)
@@ -848,6 +848,24 @@ class ToolExecutor(
 
     // ---- batch --------------------------------------------------------------------------------
 
+    /**
+     * Replays a saved route ([actions], batch steps naming elements by label; see RouteReplay). Labels must match
+     * exactly, and no step carries the model's risk judgment, so the keyword checks decide alone: a replay never
+     * clears a card the step would get from the keywords.
+     */
+    suspend fun replayRoute(actions: JsonArray, current: CompressedScreen?): ToolResult {
+        val screen = current ?: requireVisible(readNow())
+        replaying = true
+        try {
+            return batch(JsonObject(mapOf("actions" to actions)), screen)
+        } finally {
+            replaying = false
+        }
+    }
+
+    /** True while [replayRoute] runs. */
+    private var replaying = false
+
     private suspend fun batch(args: JsonObject, current: CompressedScreen): ToolResult {
         val actions = args["actions"] as? JsonArray ?: throw ArgException("actions must be an array")
         if (actions.isEmpty()) throw ArgException("actions is empty")
@@ -885,7 +903,7 @@ class ToolExecutor(
                     // The first step looks on the live screen too: the model's screen may be seconds old, and the
                     // risk gate and the touch must see what is there now.
                     val start = if (n >= 2) refresh(afterTool = acted, baseline = working) else readNow()
-                    val (seen, found) = awaitTarget(target, start)
+                    val (seen, found) = awaitTarget(target, start, exact = replaying)
                     working = seen
                     if (found == null) {
                         val result = screenResult("", seen)
@@ -950,17 +968,17 @@ class ToolExecutor(
      * every [TARGET_POLL_MS] until [TARGET_WAIT_MS] has passed (a new screen still loading). When it never shows,
      * the last screen read and null.
      */
-    private suspend fun awaitTarget(label: String, first: CompressedScreen): Pair<CompressedScreen, Int?> {
+    private suspend fun awaitTarget(label: String, first: CompressedScreen, exact: Boolean = false): Pair<CompressedScreen, Int?> {
         var screen = first
         var waited = 0L
         val session = seenInterruptions ?: device.interruptions()
         while (true) {
             if (device.interruptions() != session) throw ScreenInterruptedException()
-            val index = findLabel(label, screen)
+            val index = findLabel(label, screen, exact)
             if (index != null) {
                 // Poll the tree locally. Check capture on the match, then use the index from that same tree.
                 val visible = requireVisible(screen, freshCapture = true)
-                val confirmedIndex = if (visible === screen) index else findLabel(label, visible)
+                val confirmedIndex = if (visible === screen) index else findLabel(label, visible, exact)
                 if (confirmedIndex != null) return visible to confirmedIndex
                 screen = visible
             }
@@ -1308,7 +1326,7 @@ class ToolExecutor(
         /** Tools that act on or read the phone screen; their results carry deviceTool=true. */
         val DEVICE_TOOLS: Set<String> = setOf(
             "tap", "long_press", "type_text", "scroll", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "batch",
-            "get_screen", "screenshot", "wait", "open_route",
+            "get_screen", "screenshot", "wait", "open_route", "run_route",
         )
         /** How long a batch step's target label may take to appear, and how often the screen is re-read. */
         const val TARGET_WAIT_MS = 3000L
@@ -1318,10 +1336,10 @@ class ToolExecutor(
          * The element labelled [label] on [screen]: an exact label (ignoring case and spacing) before one that
          * contains it, an actionable element before plain text, the first in reading order. Null if none.
          */
-        fun findLabel(label: String, screen: CompressedScreen): Int? {
+        fun findLabel(label: String, screen: CompressedScreen, exact: Boolean = false): Int? {
             val want = squash(label)
             if (want.isEmpty()) return null
-            val hits = screen.fullLabels.entries.filter { squash(it.value).contains(want) }
+            val hits = screen.fullLabels.entries.filter { if (exact) squash(it.value) == want else squash(it.value).contains(want) }
             return hits.sortedWith(
                 compareBy<Map.Entry<Int, String>>(
                     { squash(it.value) != want },

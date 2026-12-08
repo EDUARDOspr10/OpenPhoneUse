@@ -212,6 +212,60 @@ class AgentLoopTest {
         assertEquals(3, r.dev.calls.count { it.startsWith("tap(") })
     }
 
+    // ---- routes ----------------------------------------------------------------------------------
+
+    private fun routeLoop(model: ModelClient, dev: FakeDeviceController, routes: com.phoneuse.memory.AppRouteStore) =
+        AgentLoop(model, ToolExecutor(dev, FakeUserGate()), SteeringQueue(), 60, appTips = { null }, routes = routes)
+
+    // Every read is a new screen (a replay waiting for a label reads many), the last one repeating.
+    private val pages = (1..80).map { n -> snap.copy(roots = snap.roots + button("페이지 $n ${"가".repeat(n)}", 900)) }
+
+    @Test fun aRunThatWorkedHandsBackItsRoute() = runTest {
+        val model = FakeModelClient(listOf(tap(), turn(call("tap", """{"index":2}""")), finish()))
+        val events = routeLoop(model, FakeDeviceController(pages), com.phoneuse.memory.InMemoryAppRouteStore())
+            .run(emptyList(), "A 열고 B 눌러", observeFirst = true).toList()
+        val done = events.filterIsInstance<AgentEvent.DeviceTaskDone>().single()
+        assertEquals("open_app com.app → tap A → tap B", done.route!!.outline)
+    }
+
+    @Test fun aSavedRouteIsOfferedAndReplayedInOneStep() = runTest {
+        val routes = com.phoneuse.memory.InMemoryAppRouteStore()
+        val id = routes.addRoute("A 열고 B 누르기", """[{"tool":"tap","args":{"target":"A"}},{"tool":"tap","args":{"target":"B"}}]""", 0, "tap A → tap B")
+        val dev = FakeDeviceController(pages)
+        val model = FakeModelClient(listOf(turn(call("run_route", """{"id":$id}""")), finish()))
+        val events = routeLoop(model, dev, routes).run(emptyList(), "A 열고 B 눌러", observeFirst = true).toList()
+        assertTrue(model.inputs.first().any { it is InputItem.UserText && it.text.contains("- id $id: A 열고 B 누르기") })
+        assertEquals(2, dev.calls.count { it.startsWith("tap(") })
+        assertEquals(2, model.calls)
+        val out = model.inputs.last().filterIsInstance<InputItem.FunctionOutput>().first().output
+        assertTrue(out, out.startsWith("Route $id done."))
+        assertEquals(1, routes.route(id)!!.uses)
+        // Replayed as it was: nothing new to learn.
+        assertEquals(null, events.filterIsInstance<AgentEvent.DeviceTaskDone>().singleOrNull()?.route)
+    }
+
+    @Test fun aReplayThatStopsCountsAFailureAndTheRunLearnsTheWayAgain() = runTest {
+        val routes = com.phoneuse.memory.InMemoryAppRouteStore()
+        val id = routes.addRoute("A 열고 B 누르기", """[{"tool":"tap","args":{"target":"A"}},{"tool":"tap","args":{"target":"없음"}}]""", 0, "tap A → tap 없음")
+        val model = FakeModelClient(listOf(turn(call("run_route", """{"id":$id}""")), turn(call("tap", """{"index":2}""")), finish()))
+        val events = routeLoop(model, FakeDeviceController(pages), routes).run(emptyList(), "A 열고 B 눌러", observeFirst = true).toList()
+        val out = model.inputs[1].filterIsInstance<InputItem.FunctionOutput>().first().output
+        assertTrue(out, out.startsWith("Route $id stopped"))
+        assertEquals(1, routes.route(id)!!.fails)
+        assertEquals("open_app com.app → tap A → tap B", events.filterIsInstance<AgentEvent.DeviceTaskDone>().single().route!!.outline)
+    }
+
+    @Test fun aRouteMissingItsTextIsNotRun() = runTest {
+        val routes = com.phoneuse.memory.InMemoryAppRouteStore()
+        val id = routes.addRoute("검색", """[{"tool":"type_text","args":{"target":"A","text":"{{1}}"}}]""", 1, "type_text A {{1}}")
+        val dev = FakeDeviceController(pages)
+        val model = FakeModelClient(listOf(turn(call("run_route", """{"id":$id}""")), finish()))
+        routeLoop(model, dev, routes).run(emptyList(), "검색", observeFirst = true).toList()
+        val out = model.inputs.last().filterIsInstance<InputItem.FunctionOutput>().first().output
+        assertTrue(out, out.startsWith("ERROR: route $id needs 1 text"))
+        assertTrue(dev.calls.none { it.startsWith("tap(") || it.startsWith("setText") })
+    }
+
     private fun finishStaying() = turn(call("finish", """{"summary":"완료","stay_in_app":true}"""))
 
     @Test fun stayIsDroppedAfterWorkingInsideAnAppWithNothingPlaying() = runTest {
