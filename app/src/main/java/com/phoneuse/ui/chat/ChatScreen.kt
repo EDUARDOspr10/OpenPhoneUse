@@ -158,12 +158,14 @@ fun ChatScreen(
             revealNewestStart(listState)
         }
     }
-       val lastMsg = messages.lastOrNull()
-    LaunchedEffect(lastMsg?.id, live) {
-        if (!live && lastMsg != null && lastMsg.role == MessageRole.ASSISTANT && lastMsg.text.isNotBlank()) {
-            GiovannaSpeaker.speak(context, lastMsg.text)
-        }
-    }
+        val lastMsg = messages.lastOrNull()
+ LaunchedEffect(lastMsg?.id, lastMsg?.text) {
+     if (lastMsg != null && lastMsg.role == MessageRole.ASSISTANT && lastMsg.text.isNotBlank()) {
+         kotlinx.coroutines.delay(800)
+         GiovannaSpeaker.speak(context, lastMsg.text)
+     }
+ }
+ 
  
     fun submit() {
         val t = input.text
