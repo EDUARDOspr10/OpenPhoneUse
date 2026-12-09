@@ -19,17 +19,19 @@ object GiovannaSpeaker {
 
     private val client = OkHttpClient()
     private var mediaPlayer: MediaPlayer? = null
+    private var lastSpokenText = ""
 
     fun speak(context: Context, rawText: String) {
         val text = rawText
             .replace(Regex("[*#`_~]"), "")
             .replace(Regex("\\s+"), " ")
             .trim()
-        if (text.isBlank()) return
+        if (text.isBlank() || text == lastSpokenText) return
+        lastSpokenText = text
 
         if (ELEVENLABS_API_KEY.startsWith("SEGREDO_") || ELEVENLABS_API_KEY.isBlank()) {
             CoroutineScope(Dispatchers.Main).launch {
-                Toast.makeText(context, "Erro Voz: Chave ELEVENLABS_KEY vazia no GitHub", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, "Erro: Segredo ELEVENLABS_KEY vazio", Toast.LENGTH_LONG).show()
             }
             return
         }
@@ -47,8 +49,9 @@ object GiovannaSpeaker {
                     })
                 }
 
+                val endpoint = "https://" + "api.elevenlabs.io/v1/text-to-speech/" + VOICE_ID
                 val request = Request.Builder()
-                    .url("https://elevenlabs.io")
+                    .url(endpoint)
                     .addHeader("xi-api-key", ELEVENLABS_API_KEY.trim())
                     .addHeader("Content-Type", "application/json")
                     .addHeader("Accept", "audio/mpeg")
@@ -74,7 +77,7 @@ object GiovannaSpeaker {
                 }
             } catch (e: Exception) {
                 CoroutineScope(Dispatchers.Main).launch {
-                    Toast.makeText(context, "Falha áudio: ${e.message}", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, "Erro rede voz: ${e.message}", Toast.LENGTH_LONG).show()
                 }
             }
         }
