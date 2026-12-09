@@ -43,10 +43,12 @@ object GiovannaSpeaker {
                 val json = JSONObject().apply {
                     put("text", text)
                     put("model_id", "eleven_flash_v2_5")
-                    put("voice_settings", JSONObject().apply {
-                        put("stability", 0.50)
-                        put("similarity_boost", 0.75)
-                    })
+                     put("voice_settings", JSONObject().apply {
+                     put("stability", 0.50)
+                     put("similarity_boost", 0.75)
+                     put("speed", 0.85)
+                 })
+                                     
                 }
 
                 val endpoint = "https://" + "api.elevenlabs.io/v1/text-to-speech/" + VOICE_ID
