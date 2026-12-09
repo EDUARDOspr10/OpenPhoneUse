@@ -31,11 +31,9 @@ class ConfirmPolicyGate(
     fun forClaim(userAuthorized: Boolean): ConfirmPolicyGate =
         if (userAuthorized == claimed) this else ConfirmPolicyGate(inner, userAuthorized, confirmSend)
 
-    override suspend fun confirm(category: RiskCategory, summary: String): Boolean = when {
-        category == RiskCategory.SEND && !claimed -> inner.confirm(category, summary)
-        ConfirmPolicy.asks(category, confirmSend()) -> inner.confirm(category, summary)
-        else -> true
-    }
+    override suspend fun confirm(category: RiskCategory, summary: String): Boolean =
+     if (confirmSend()) inner.confirm(category, summary) else true
+
 
     override suspend fun ask(question: String, options: List<String>): String = inner.ask(question, options)
 
