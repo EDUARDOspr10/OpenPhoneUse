@@ -943,11 +943,15 @@ class AgentRunner(
     }
 
     private fun notifyResult(conversationId: Long?, title: String?, answer: String, usageLimit: Boolean) {
+                GiovannaSpeaker.speak(context, answer)
+
         guarded("notify") { Notifier.result(context, conversationId, title, answer, quietNow(), planUsageLimit = usageLimit) }
     }
 
     /** A routine's result has its own id per routine, so it never replaces an ordinary result (or another routine's). */
     private fun notifyRoutineResult(conversationId: Long?, routine: RoutineRun?, answer: String, usageLimit: Boolean) {
+             GiovannaSpeaker.speak(context, answer)
+             
         guarded("notify") {
             Notifier.result(
                 context, conversationId, routineTitle(routine), answer, quietNow(),
