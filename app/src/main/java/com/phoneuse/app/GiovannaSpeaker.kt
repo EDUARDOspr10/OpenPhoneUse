@@ -2,6 +2,7 @@ package com.phoneuse.app
 
 import android.content.Context
 import android.media.MediaPlayer
+import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -24,7 +25,14 @@ object GiovannaSpeaker {
             .replace(Regex("[*#`_~]"), "")
             .replace(Regex("\\s+"), " ")
             .trim()
-        if (text.isBlank() || ELEVENLABS_API_KEY.startsWith("SEGREDO_")) return
+        if (text.isBlank()) return
+
+        if (ELEVENLABS_API_KEY.startsWith("SEGREDO_") || ELEVENLABS_API_KEY.isBlank()) {
+            CoroutineScope(Dispatchers.Main).launch {
+                Toast.makeText(context, "Erro Voz: Chave ELEVENLABS_KEY vazia no GitHub", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
 
         stop()
 
@@ -32,25 +40,29 @@ object GiovannaSpeaker {
             try {
                 val json = JSONObject().apply {
                     put("text", text)
-                    put("model_id", "eleven_multilingual_v2")
+                    put("model_id", "eleven_flash_v2_5")
                     put("voice_settings", JSONObject().apply {
-                        put("stability", 0.45)
-                        put("similarity_boost", 0.80)
-                        put("style", 0.35)
-                        put("use_speaker_boost", true)
+                        put("stability", 0.50)
+                        put("similarity_boost", 0.75)
                     })
                 }
 
                 val request = Request.Builder()
                     .url("https://elevenlabs.io")
-                    .addHeader("xi-api-key", ELEVENLABS_API_KEY)
+                    .addHeader("xi-api-key", ELEVENLABS_API_KEY.trim())
                     .addHeader("Content-Type", "application/json")
                     .addHeader("Accept", "audio/mpeg")
                     .post(json.toString().toRequestBody("application/json".toMediaType()))
                     .build()
 
                 client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) return@use
+                    if (!response.isSuccessful) {
+                        val err = response.code
+                        CoroutineScope(Dispatchers.Main).launch {
+                            Toast.makeText(context, "Erro ElevenLabs: HTTP $err", Toast.LENGTH_LONG).show()
+                        }
+                        return@use
+                    }
                     val bytes = response.body?.bytes() ?: return@use
 
                     val tempFile = File(context.cacheDir, "elevenlabs_reply.mp3")
@@ -61,7 +73,9 @@ object GiovannaSpeaker {
                     }
                 }
             } catch (e: Exception) {
-                e.printStackTrace()
+                CoroutineScope(Dispatchers.Main).launch {
+                    Toast.makeText(context, "Falha áudio: ${e.message}", Toast.LENGTH_LONG).show()
+                }
             }
         }
     }
