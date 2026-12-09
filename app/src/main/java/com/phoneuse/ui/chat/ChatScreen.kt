@@ -58,6 +58,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.withFrameNanos
 import com.phoneuse.chat.MessageRole
 import kotlinx.coroutines.launch
+import com.phoneuse.app.GiovannaSpeaker
 import java.time.ZonedDateTime
 import com.phoneuse.app.ChatCard
 import com.phoneuse.chat.Attachment
@@ -157,7 +158,13 @@ fun ChatScreen(
             revealNewestStart(listState)
         }
     }
-
+       val lastMsg = messages.lastOrNull()
+    LaunchedEffect(lastMsg?.id, live) {
+        if (!live && lastMsg != null && lastMsg.role == MessageRole.ASSISTANT && lastMsg.text.isNotBlank()) {
+            GiovannaSpeaker.speak(context, lastMsg.text)
+        }
+    }
+ 
     fun submit() {
         val t = input.text
         if (t.isBlank() && pending.isEmpty()) return
