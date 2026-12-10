@@ -47,8 +47,10 @@ object TermuxBridge {
                     }.ifBlank { "Termux respondeu sem texto." }
 
                     CoroutineScope(Dispatchers.Main).launch {
+                     Toast.makeText(context, reply, Toast.LENGTH_LONG).show()
                         GiovannaSpeaker.speak(context, reply)
                         onResult?.invoke(reply)
+                        
                     }
                 }
             } catch (e: Exception) {
