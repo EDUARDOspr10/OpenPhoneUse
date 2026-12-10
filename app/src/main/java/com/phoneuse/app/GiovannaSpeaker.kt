@@ -2,11 +2,13 @@ package com.phoneuse.app
 
 import android.content.Context
 import android.media.AudioAttributes
-import android.media.MediaPlayer
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.os.Bundle
 import android.os.PowerManager
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.util.Base64
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -14,20 +16,21 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 import java.util.Locale
 
 object GiovannaSpeaker {
-    private const val ELEVENLABS_API_KEY = "SEGREDO_ELEVENLABS"
-    private const val VOICE_ID = "EXAVITQu4vr4xnSDxMaL"
+    private const val GEMINI_KEYS_RAW = "SEGREDO_GEMINI"
+    private const val VOICE_NAME = "Aoede"
 
     private val client = OkHttpClient()
-    private var mediaPlayer: MediaPlayer? = null
+    private var audioTrack: AudioTrack? = null
     private var androidTts: TextToSpeech? = null
     private var ttsReady = false
     private var wakeLock: PowerManager.WakeLock? = null
     private var lastSpokenText = ""
+    private var keyIndex = 0
 
     fun speak(context: Context, rawText: String) {
         val text = rawText
@@ -40,77 +43,116 @@ object GiovannaSpeaker {
         stop()
         acquireWakeLock(context)
 
-        if (ELEVENLABS_API_KEY.startsWith("SEGREDO_") || ELEVENLABS_API_KEY.isBlank()) {
+        val keys = GEMINI_KEYS_RAW
+            .split(",")
+            .map { it.trim() }
+            .filter { it.isNotBlank() && !it.startsWith("SEGREDO_") }
+
+        if (keys.isEmpty()) {
             speakAndroid(context, text)
             return
         }
 
         CoroutineScope(Dispatchers.IO).launch {
-            try {
-                val json = JSONObject().apply {
-                    put("text", text)
-                    put("model_id", "eleven_flash_v2_5")
-                    put("voice_settings", JSONObject().apply {
-                        put("stability", 0.50)
-                        put("similarity_boost", 0.75)
-                        put("speed", 0.85)
-                    })
+            val totalKeys = keys.size
+            for (attempt in 0 until totalKeys) {
+                val currentIdx = (keyIndex + attempt) % totalKeys
+                val apiKey = keys[currentIdx]
+                val success = tryGeminiTts(apiKey, text)
+                if (success) {
+                    keyIndex = (currentIdx + 1) % totalKeys
+                    return@launch
                 }
-
-                val endpoint = "https://" + "api.elevenlabs.io/v1/text-to-speech/" + VOICE_ID
-                val request = Request.Builder()
-                    .url(endpoint)
-                    .addHeader("xi-api-key", ELEVENLABS_API_KEY.trim())
-                    .addHeader("Content-Type", "application/json")
-                    .addHeader("Accept", "audio/mpeg")
-                    .post(json.toString().toRequestBody("application/json".toMediaType()))
-                    .build()
-
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        speakAndroid(context, text)
-                        return@use
-                    }
-                    val bytes = response.body?.bytes()
-                    if (bytes == null || bytes.isEmpty()) {
-                        speakAndroid(context, text)
-                        return@use
-                    }
-
-                    val tempFile = File(context.cacheDir, "elevenlabs_reply.mp3")
-                    tempFile.writeBytes(bytes)
-
-                    CoroutineScope(Dispatchers.Main).launch {
-                        playAudio(context, tempFile, text)
-                    }
-                }
-            } catch (_: Exception) {
-                speakAndroid(context, text)
             }
+            speakAndroid(context, text)
         }
     }
 
-    private fun playAudio(context: Context, file: File, fallbackText: String) {
+    private fun tryGeminiTts(apiKey: String, text: String): Boolean {
+        return try {
+            val payload = JSONObject().apply {
+                put("contents", JSONArray().apply {
+                    put(JSONObject().apply {
+                        put("parts", JSONArray().apply {
+                            put(JSONObject().apply {
+                                put("text", "Leia em português do Brasil com tom carinhoso, natural e expressivo: $text")
+                            })
+                        })
+                    })
+                })
+                put("generationConfig", JSONObject().apply {
+                    put("responseModalities", JSONArray().apply { put("AUDIO") })
+                    put("speechConfig", JSONObject().apply {
+                        put("voiceConfig", JSONObject().apply {
+                            put("prebuiltVoiceConfig", JSONObject().apply {
+                                put("voiceName", VOICE_NAME)
+                            })
+                        })
+                    })
+                })
+            }
+
+            val host = listOf("generativelanguage", "googleapis", "com").joinToString(".")
+            val url = "https://$host/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=$apiKey"
+            val request = Request.Builder()
+                .url(url)
+                .addHeader("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return false
+                val bodyStr = response.body?.string() ?: return false
+                val json = JSONObject(bodyStr)
+                val b64 = json.optJSONArray("candidates")
+                    ?.optJSONObject(0)
+                    ?.optJSONObject("content")
+                    ?.optJSONArray("parts")
+                    ?.optJSONObject(0)
+                    ?.optJSONObject("inlineData")
+                    ?.optString("data")
+
+                if (b64.isNullOrEmpty()) return false
+                val pcm = Base64.decode(b64, Base64.DEFAULT)
+                playPcmAudio(pcm)
+                true
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun playPcmAudio(pcm: ByteArray) {
         try {
-            mediaPlayer?.release()
-            mediaPlayer = MediaPlayer().apply {
-                setAudioAttributes(
+            val sampleRate = 24000
+            val minBuf = AudioTrack.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+            audioTrack?.release()
+            audioTrack = AudioTrack.Builder()
+                .setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
-                setDataSource(file.absolutePath)
-                setOnCompletionListener { releaseWakeLock() }
-                setOnErrorListener { _, _, _ ->
-                    speakAndroid(context, fallbackText)
-                    true
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(maxOf(minBuf, pcm.size))
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .build().apply {
+                    write(pcm, 0, pcm.size)
+                    play()
                 }
-                prepare()
-                start()
-            }
         } catch (_: Exception) {
-            speakAndroid(context, fallbackText)
+            releaseWakeLock()
         }
     }
 
@@ -162,9 +204,9 @@ object GiovannaSpeaker {
 
     fun stop() {
         try {
-            mediaPlayer?.stop()
-            mediaPlayer?.release()
-            mediaPlayer = null
+            audioTrack?.stop()
+            audioTrack?.release()
+            audioTrack = null
             androidTts?.stop()
         } catch (_: Exception) {}
         releaseWakeLock()
