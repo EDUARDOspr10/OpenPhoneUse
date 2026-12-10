@@ -29,6 +29,9 @@ jobs:
      
       - name: Configurar Voz
         run: sed -i "s|SEGREDO_ELEVENLABS|${{ secrets.ELEVENLABS_KEY }}|g" app/src/main/java/com/phoneuse/app/GiovannaSpeaker.kt
+      
+      - name: Configurar Live
+        run: sed -i "s|SEGREDO_GEMINI|${{ secrets.GEMINI_KEY }}|g" app/src/main/java/com/phoneuse/app/GeminiLiveSession.kt
         
       # lintRelease catches checks that only fail in a release build; it needs no signing key.
       - name: Unit tests, lint and debug build
