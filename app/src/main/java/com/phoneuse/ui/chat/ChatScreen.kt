@@ -59,6 +59,10 @@ import androidx.compose.runtime.withFrameNanos
 import com.phoneuse.chat.MessageRole
 import kotlinx.coroutines.launch
 import com.phoneuse.app.GiovannaSpeaker
+import com.phoneuse.app.GeminiLiveSession
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material3.FloatingActionButton
 import java.time.ZonedDateTime
 import com.phoneuse.app.ChatCard
 import com.phoneuse.chat.Attachment
@@ -189,6 +193,17 @@ fun ChatScreen(
         } else {
             TopBar(model, fast, showMenuButton, onMenu, onModelChip, onNewChat = { vm.newChat() })
         }
+               val liveCallOn by GeminiLiveSession.isConnected.collectAsState()
+        FloatingActionButton(
+            onClick = { GeminiLiveSession.toggle(context) { ordem -> vm.startCardPrompt(ordem) } },
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Call,
+                contentDescription = if (liveCallOn) "Encerrar chamada" else "Chamada ao vivo"
+            )
+        }
+ 
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (home) {
