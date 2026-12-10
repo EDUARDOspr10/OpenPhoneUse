@@ -137,6 +137,23 @@ object GeminiLiveSession {
             })
         }
         ws.send(setup.toString())
+                val hello = JSONObject().apply {
+            put("clientContent", JSONObject().apply {
+                put("turns", JSONArray().apply {
+                    put(JSONObject().apply {
+                        put("role", "user")
+                        put("parts", JSONArray().apply {
+                            put(JSONObject().apply {
+                                put("text", "Oi Giovanna, acabei de entrar na chamada! Me dê um oi bem carinhoso e pergunte como pode me ajudar.")
+                            })
+                        })
+                    })
+                })
+                put("turnComplete", true)
+            })
+        }
+        ws.send(hello.toString())
+        
     }
 
     private fun handleServerMessage(ws: WebSocket, raw: String, onPhoneCommand: (String) -> Unit) {
@@ -202,7 +219,7 @@ object GeminiLiveSession {
         audioTrack = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                                         
                     .build()
@@ -228,7 +245,7 @@ object GeminiLiveSession {
             AudioFormat.ENCODING_PCM_16BIT
         )
         audioRecord = AudioRecord(
-            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+            MediaRecorder.AudioSource.MIC,
             sampleRate,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT,
