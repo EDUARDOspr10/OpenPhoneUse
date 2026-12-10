@@ -199,7 +199,8 @@ object GeminiLiveSession {
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                    .setContentType(AudioFormat.CONTENT_TYPE_SPEECH)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                        
                     .build()
             )
             .setAudioFormat(
@@ -252,14 +253,15 @@ ws.send(msg.toString())
 }
 }
 }
-fun stop() {
-_isConnected.value = false
-try { recordJob?.cancel() } catch (: Exception) {}
-try { audioRecord?.stop(); audioRecord?.release() } catch (: Exception) {}
-try { audioTrack?.stop(); audioTrack?.release() } catch (: Exception) {}
-try { webSocket?.close(1000, "closed") } catch (_: Exception) {}
-audioRecord = null
-audioTrack = null
-webSocket = null
-}
+    fun stop() {
+        _isConnected.value = false
+        try { recordJob?.cancel() } catch (_: Exception) {}
+        try { audioRecord?.stop(); audioRecord?.release() } catch (_: Exception) {}
+        try { audioTrack?.stop(); audioTrack?.release() } catch (_: Exception) {}
+        try { webSocket?.close(1000, "closed") } catch (_: Exception) {}
+        audioRecord = null
+        audioTrack = null
+        webSocket = null
+    }
+    
 }
