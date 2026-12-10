@@ -9,6 +9,7 @@ import android.os.PowerManager
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Base64
+import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -19,12 +20,17 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 object GiovannaSpeaker {
     private const val GEMINI_KEYS_RAW = "SEGREDO_GEMINI"
     private const val VOICE_NAME = "Aoede"
 
-    private val client = OkHttpClient()
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .build()
+
     private var audioTrack: AudioTrack? = null
     private var androidTts: TextToSpeech? = null
     private var ttsReady = false
@@ -58,7 +64,7 @@ object GiovannaSpeaker {
             for (attempt in 0 until totalKeys) {
                 val currentIdx = (keyIndex + attempt) % totalKeys
                 val apiKey = keys[currentIdx]
-                val success = tryGeminiTts(apiKey, text)
+                val success = tryGeminiTts(context, apiKey, text)
                 if (success) {
                     keyIndex = (currentIdx + 1) % totalKeys
                     return@launch
@@ -68,14 +74,14 @@ object GiovannaSpeaker {
         }
     }
 
-    private fun tryGeminiTts(apiKey: String, text: String): Boolean {
+    private fun tryGeminiTts(context: Context, apiKey: String, text: String): Boolean {
         return try {
             val payload = JSONObject().apply {
                 put("contents", JSONArray().apply {
                     put(JSONObject().apply {
                         put("parts", JSONArray().apply {
                             put(JSONObject().apply {
-                                put("text", "Leia em português do Brasil com tom carinhoso, natural e expressivo: $text")
+                                put("text", text)
                             })
                         })
                     })
@@ -101,8 +107,17 @@ object GiovannaSpeaker {
                 .build()
 
             client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return false
-                val bodyStr = response.body?.string() ?: return false
+                val bodyStr = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    val errMsg = try {
+                        JSONObject(bodyStr).optJSONObject("error")?.optString("message")
+                    } catch (_: Exception) { null } ?: "HTTP ${response.code}"
+                    CoroutineScope(Dispatchers.Main).launch {
+                        Toast.makeText(context, "Voz Gemini: $errMsg", Toast.LENGTH_LONG).show()
+                    }
+                    return false
+                }
+
                 val json = JSONObject(bodyStr)
                 val b64 = json.optJSONArray("candidates")
                     ?.optJSONObject(0)
@@ -117,7 +132,7 @@ object GiovannaSpeaker {
                 playPcmAudio(pcm)
                 true
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             false
         }
     }
