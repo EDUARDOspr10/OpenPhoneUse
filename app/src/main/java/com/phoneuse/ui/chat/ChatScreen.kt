@@ -60,6 +60,7 @@ import com.phoneuse.chat.MessageRole
 import kotlinx.coroutines.launch
 import com.phoneuse.app.GiovannaSpeaker
 import com.phoneuse.app.GeminiLiveSession
+import com.phoneuse.app.MessageWatcher
 import androidx.compose.material3.FloatingActionButton
 import java.time.ZonedDateTime
 import com.phoneuse.app.ChatCard
@@ -192,15 +193,27 @@ fun ChatScreen(
             TopBar(model, fast, showMenuButton, onMenu, onModelChip, onNewChat = { vm.newChat() })
         }
             val liveCallOn by GeminiLiveSession.isConnected.collectAsState()
-        FloatingActionButton(
-            onClick = { GeminiLiveSession.toggle(context) { ordem -> vm.startCardPrompt(ordem) } },
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-        ) {
-            Text(
-                text = if (liveCallOn) "Encerrar Ao Vivo" else "Chamada Ao Vivo",
-                modifier = Modifier.padding(horizontal = 12.dp)
-            )
+        val watchingOn by MessageWatcher.isWatching.collectAsState()
+        Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+            FloatingActionButton(
+                onClick = { GeminiLiveSession.toggle(context) { ordem -> vm.startCardPrompt(ordem) } }
+            ) {
+                Text(
+                    text = if (liveCallOn) "Encerrar Ao Vivo" else "Chamada Ao Vivo",
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+            }
+            FloatingActionButton(
+                onClick = { MessageWatcher.toggle(context) { prompt -> vm.startCardPrompt(prompt) } },
+                modifier = Modifier.padding(start = 8.dp)
+            ) {
+                Text(
+                    text = if (watchingOn) "Vigia 15s: ON" else "Vigia 15s: OFF",
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+            }
         }
+        
 
  
 
