@@ -14,15 +14,13 @@ object GiovannaSpeaker {
     private var androidTts: TextToSpeech? = null
     private var ttsReady = false
     private var wakeLock: PowerManager.WakeLock? = null
-    private var lastSpokenText = ""
 
     fun speak(context: Context, rawText: String) {
         val text = rawText
             .replace(Regex("[*#`_~]"), "")
             .replace(Regex("\\s+"), " ")
             .trim()
-        if (text.isBlank() || text == lastSpokenText) return
-        lastSpokenText = text
+        if (text.isBlank()) return
 
         stop()
         acquireWakeLock(context)
