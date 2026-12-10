@@ -56,7 +56,7 @@ object GeminiLiveSession {
         GiovannaSpeaker.stop()
 
                 val host = listOf("generativelanguage", "googleapis", "com").joinToString(".")
-        val path = "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key="
+             val path = "/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key="
         val wsUrl = "wss://$host$path${GEMINI_API_KEY.trim()}"
       
         val request = Request.Builder().url(wsUrl).build()
@@ -83,9 +83,13 @@ object GeminiLiveSession {
                 stop()
             }
 
-            override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+                    override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+                CoroutineScope(Dispatchers.Main).launch {
+                    Toast.makeText(context, "Live fechou ($code): $reason", Toast.LENGTH_LONG).show()
+                }
                 stop()
-            }
+                    }
+                    
         })
     }
 
@@ -111,7 +115,7 @@ object GeminiLiveSession {
 
         val setup = JSONObject().apply {
             put("setup", JSONObject().apply {
-                put("model", "models/gemini-2.5-flash-native-audio-preview-09-2025")
+                put("model", "models/gemini-2.5-flash-native-audio-preview-12-2025")
                 put("generationConfig", JSONObject().apply {
                     put("responseModalities", JSONArray().apply { put("AUDIO") })
                     put("speechConfig", JSONObject().apply {
@@ -125,7 +129,7 @@ object GeminiLiveSession {
                 put("systemInstruction", JSONObject().apply {
                     put("parts", JSONArray().apply {
                         put(JSONObject().apply {
-                            put("text", "Você é uma assistente de voz em tempo real falando em português do Brasil com o Eduardo. Seja muito divertida, carismática, rápida e natural, como uma amiga conversando em ligação. Quando ele pedir para fazer algo no celular (como mandar mensagem, abrir app ou ver notificações), chame imediatamente a ferramenta executar_no_celular passando a ordem.")
+                        put("text", "Você é a Giovanna, uma assistente de voz em tempo real falando em português do Brasil com o Eduardo. Seja extremamente carinhosa, doce, atenciosa, acolhedora e bem-humorada, falando com afeto e naturalidade como alguém que gosta muito dele e cuida de tudo para facilitar o dia dele. Quando ele pedir para fazer algo no celular (como mandar mensagem, abrir app ou ver notificações), chame imediatamente a ferramenta executar_no_celular passando a ordem e avise com carinho que já está fazendo.")
                         })
                     })
                 })
