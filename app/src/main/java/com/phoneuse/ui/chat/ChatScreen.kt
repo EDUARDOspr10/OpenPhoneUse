@@ -61,6 +61,7 @@ import kotlinx.coroutines.launch
 import com.phoneuse.app.GiovannaSpeaker
 import com.phoneuse.app.GeminiLiveSession
 import com.phoneuse.app.MessageWatcher
+import com.phoneuse.app.TermuxBridge
 import androidx.compose.material3.FloatingActionButton
 import java.time.ZonedDateTime
 import com.phoneuse.app.ChatCard
@@ -212,6 +213,19 @@ fun ChatScreen(
                     modifier = Modifier.padding(horizontal = 12.dp)
                 )
             }
+                        FloatingActionButton(
+                onClick = {
+                    val cmd = input.text.trim()
+                    TermuxBridge.sendCommand(context, cmd)
+                },
+                modifier = Modifier.padding(start = 8.dp)
+            ) {
+                Text(
+                    text = "Termux",
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                        }
+                        
         }
         
 
