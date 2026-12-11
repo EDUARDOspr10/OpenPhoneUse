@@ -1,8 +1,12 @@
 package com.phoneuse.phone
 
 import android.app.Notification
+import android.app.PendingIntent
+import android.app.RemoteInput
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
@@ -14,11 +18,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 
-/**
- * Keeps a 7-day history of posted notifications for the digest ([NotificationStore]): only key, app, title,
- * text and time. Skips this app's own, group summaries, ongoing and foreground-service notifications, and
- * those marked secret. Runs only while the user has given notification access in Settings.
- */
 class PhoneUseNotificationListener : NotificationListenerService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val labels = ConcurrentHashMap<String, String>()
@@ -30,7 +29,6 @@ class PhoneUseNotificationListener : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         if (instance === this) instance = null
-        // Access may have been revoked: nothing adds rows any more, so drop what is past the retention now.
         prune()
     }
 
@@ -44,12 +42,9 @@ class PhoneUseNotificationListener : NotificationListenerService() {
         }
     }
 
-    /**
-     * Read, answered or swiped away by the user (or cleared by its app): no longer a message to answer. The row is
-     * kept (marked), so payments and parcels stay in the digest until the 7-day retention ends.
-     */
     override fun onNotificationRemoved(sbn: StatusBarNotification?, rankingMap: RankingMap?, reason: Int) {
         val key = sbn?.key ?: return
+        replyActions.remove(key)
         if (reason !in GONE_REASONS) return
         scope.launch {
             try {
@@ -68,14 +63,44 @@ class PhoneUseNotificationListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val n = sbn?.let { stored(it) } ?: return
+        extractReplyAction(sbn, n)
         com.phoneuse.routine.RoutineEngine.onNotification(n.packageName, n.title, n.text, n.postedAt)
         com.phoneuse.proactive.ProactiveSystem.onPhoneEvent(applicationContext)
         scope.launch {
             try {
                 NotificationStore.get(applicationContext).add(n)
                 com.phoneuse.understand.UnderstandScheduler.kick(applicationContext)
+                com.phoneuse.app.MessageWatcher.onNewNotification(
+                    context = applicationContext,
+                    packageName = n.packageName,
+                    appLabel = n.appLabel,
+                    sender = n.title,
+                    message = n.text,
+                    notificationKey = n.key
+                )
             } catch (e: Exception) {
                 Log.w(TAG, "storing a notification failed", e)
+            }
+        }
+    }
+
+    private fun extractReplyAction(sbn: StatusBarNotification, stored: StoredNotification) {
+        val actions = sbn.notification?.actions ?: return
+        for (action in actions) {
+            val remoteInputs = action.remoteInputs ?: continue
+            val textInput = remoteInputs.firstOrNull { it.allowFreeFormInput } ?: remoteInputs.firstOrNull()
+            if (textInput != null && action.actionIntent != null) {
+                val entry = ReplyActionEntry(
+                    key = stored.key,
+                    packageName = stored.packageName,
+                    sender = stored.title,
+                    pendingIntent = action.actionIntent,
+                    remoteInput = textInput,
+                    postedAt = stored.postedAt
+                )
+                replyActions[stored.key] = entry
+                replyActionsBySender["${stored.packageName}:${stored.title.lowercase()}"] = entry
+                break
             }
         }
     }
@@ -91,7 +116,6 @@ class PhoneUseNotificationListener : NotificationListenerService() {
         val text = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: extras.getCharSequence(Notification.EXTRA_TEXT))
             ?.toString()?.trim().orEmpty()
         if (title.isEmpty() && text.isEmpty()) return null
-        // One-time codes are masked before they are stored, so they never reach the disk or the model.
         val both = title + "\n" + text
         return StoredNotification(
             key = sbn.key,
@@ -112,6 +136,15 @@ class PhoneUseNotificationListener : NotificationListenerService() {
         }
     }
 
+    data class ReplyActionEntry(
+        val key: String,
+        val packageName: String,
+        val sender: String,
+        val pendingIntent: PendingIntent,
+        val remoteInput: RemoteInput,
+        val postedAt: Long
+    )
+
     companion object {
         private const val TAG = "NotificationListener"
 
@@ -120,12 +153,33 @@ class PhoneUseNotificationListener : NotificationListenerService() {
         )
 
         @Volatile private var instance: PhoneUseNotificationListener? = null
+        private val replyActions = ConcurrentHashMap<String, ReplyActionEntry>()
+        private val replyActionsBySender = ConcurrentHashMap<String, ReplyActionEntry>()
 
-        /** True while the user has given OpenPhoneUse notification access. */
         fun enabled(context: Context): Boolean =
             NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
 
-        /** Clears [keys] from the notification shade while the listener is connected; otherwise nothing. */
+        fun replyToNotification(context: Context, query: String, replyText: String): Result<String> {
+            val cleanQuery = query.trim().lowercase()
+            val entry = replyActions[query.trim()]
+                ?: replyActionsBySender.entries.firstOrNull { (k, v) ->
+                    k.contains(cleanQuery) || v.sender.lowercase().contains(cleanQuery)
+                }?.value
+                ?: return Result.failure(IllegalStateException("Nenhuma notificação com resposta rápida encontrada para '$query'."))
+
+            return try {
+                val intent = Intent()
+                val bundle = Bundle()
+                bundle.putCharSequence(entry.remoteInput.resultKey, replyText)
+                RemoteInput.addResultsToIntent(arrayOf(entry.remoteInput), intent, bundle)
+                entry.pendingIntent.send(context, 0, intent)
+                replyActions.remove(entry.key)
+                Result.success("Resposta enviada com sucesso para ${entry.sender} (${entry.packageName}).")
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
         fun cancel(keys: List<String>) {
             val listener = instance ?: return
             try {
