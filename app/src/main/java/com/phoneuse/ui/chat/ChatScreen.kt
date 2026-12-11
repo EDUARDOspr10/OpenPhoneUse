@@ -204,15 +204,87 @@ fun ChatScreen(
                     modifier = Modifier.padding(horizontal = 12.dp)
                 )
             }
+                val vigiaSeconds by MessageWatcher.currentSeconds.collectAsState()
+            var showVigiaDialog by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+
             FloatingActionButton(
-                onClick = { MessageWatcher.toggle(context) { prompt -> vm.startCardPrompt(prompt) } },
+                onClick = {
+                    if (watchingOn) {
+                        MessageWatcher.stop()
+                        android.widget.Toast.makeText(context, "Vigia desativado", android.widget.Toast.LENGTH_SHORT).show()
+                    } else {
+                        showVigiaDialog = true
+                    }
+                },
                 modifier = Modifier.padding(start = 8.dp)
             ) {
+                val tempoLabel = MessageWatcher.formatLabel(vigiaSeconds)
                 Text(
-                    text = if (watchingOn) "Vigia 15s: ON" else "Vigia 15s: OFF",
+                    text = if (watchingOn) "Vigia $tempoLabel: ON" else "Vigia $tempoLabel: OFF",
                     modifier = Modifier.padding(horizontal = 12.dp)
                 )
             }
+
+            if (showVigiaDialog) {
+                var vigiaPromptText by androidx.compose.runtime.remember {
+                    androidx.compose.runtime.mutableStateOf(MessageWatcher.getSavedPrompt(context))
+                }
+                var selectedSeconds by androidx.compose.runtime.remember {
+                    androidx.compose.runtime.mutableStateOf(MessageWatcher.getSavedSeconds(context))
+                }
+                val timeOptions = listOf(15 to "15s", 30 to "30s", 60 to "1 min", 300 to "5 min")
+
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { showVigiaDialog = false },
+                    title = { Text("Configurar Vigia") },
+                    text = {
+                        Column {
+                            Text(
+                                text = "Intervalo de repetição:",
+                                modifier = Modifier.padding(bottom = 6.dp)
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)
+                            ) {
+                                timeOptions.forEach { (sec, label) ->
+                                    androidx.compose.material3.FilterChip(
+                                        selected = selectedSeconds == sec,
+                                        onClick = { selectedSeconds = sec },
+                                        label = { Text(label) }
+                                    )
+                                }
+                            }
+                            androidx.compose.material3.OutlinedTextField(
+                                value = vigiaPromptText,
+                                onValueChange = { vigiaPromptText = it },
+                                label = { Text("O que ela deve fazer?") },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                showVigiaDialog = false
+                                MessageWatcher.startWithConfig(context, vigiaPromptText, selectedSeconds) { prompt ->
+                                    vm.startCardPrompt(prompt)
+                                }
+                            }
+                        ) {
+                            Text("Iniciar")
+                        }
+                    },
+                    dismissButton = {
+                        androidx.compose.material3.TextButton(
+                            onClick = { showVigiaDialog = false }
+                        ) {
+                            Text("Cancelar")
+                        }
+                    }
+                )
+            }
+            
                         FloatingActionButton(
                 onClick = {
                     val cmd = input.text.trim()
