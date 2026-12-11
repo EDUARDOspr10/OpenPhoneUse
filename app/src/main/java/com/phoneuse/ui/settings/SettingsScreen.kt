@@ -468,10 +468,10 @@ fun SettingsScreen(
                         Text("Cancelar", color = c.textSub, fontSize = 15.sp)
                     }
                 }
-            )
+                )
     }
 }
-
+}
 if (themeDialog) {
         AlertDialog(
             onDismissRequest = { themeDialog = false },
