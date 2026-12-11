@@ -139,6 +139,7 @@ fun ChatScreen(
     val pending by vm.pending.collectAsState()
 
     val context = LocalContext.current
+    LaunchedEffect(Unit) { com.phoneuse.app.GiovannaHabits.init(context) }
     val scope = rememberCoroutineScope()
     val store = remember { AttachmentStore(context) }
     var attachOpen by paneState::attachOpen
@@ -432,6 +433,91 @@ fun ChatScreen(
                     }
                 )
             }
+                        var showHabitsDialog by remember { mutableStateOf(false) }
+
+            FloatingActionButton(
+                onClick = { showHabitsDialog = true },
+                modifier = Modifier.padding(start = 8.dp)
+            ) {
+                Text(
+                    text = "Memória",
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+            }
+
+            if (showHabitsDialog) {
+                var habitsList by remember {
+                    mutableStateOf(com.phoneuse.app.GiovannaHabits.getHabits(context))
+                }
+                var newHabitInput by remember { mutableStateOf("") }
+
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { showHabitsDialog = false },
+                    title = { Text("Memória Permanente") },
+                    text = {
+                        Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                            Text(
+                                text = "Regras e atalhos que a Giovanna sempre obedece:",
+                                modifier = Modifier.padding(bottom = 8.dp)
+                            )
+                            habitsList.forEachIndexed { idx, habit ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${idx + 1}. $habit",
+                                        modifier = Modifier.weight(1f),
+                                        fontSize = 13.sp
+                                    )
+                                    androidx.compose.material3.TextButton(
+                                        onClick = {
+                                            com.phoneuse.app.GiovannaHabits.removeHabitAt(context, idx)
+                                            habitsList = com.phoneuse.app.GiovannaHabits.getHabits(context)
+                                        }
+                                    ) {
+                                        Text("X")
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            androidx.compose.material3.OutlinedTextField(
+                                value = newHabitInput,
+                                onValueChange = { newHabitInput = it },
+                                label = { Text("Nova regra (ex: não abrir Termux)") },
+                                modifier = Modifier.fillMaxWidth(),
+                                minLines = 2,
+                                maxLines = 3
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                if (newHabitInput.isNotBlank()) {
+                                    com.phoneuse.app.GiovannaHabits.addHabit(newHabitInput, context)
+                                    habitsList = com.phoneuse.app.GiovannaHabits.getHabits(context)
+                                    newHabitInput = ""
+                                } else {
+                                    showHabitsDialog = false
+                                }
+                            }
+                        ) {
+                            Text(if (newHabitInput.isNotBlank()) "Adicionar" else "Fechar")
+                        }
+                    },
+                    dismissButton = {
+                        androidx.compose.material3.TextButton(
+                            onClick = { showHabitsDialog = false }
+                        ) {
+                            Text("Sair")
+                        }
+                    }
+                )
+            }
+            
             }
             
         
