@@ -170,7 +170,6 @@ fun ChatScreen(
      }
  }
  
- 
     fun submit() {
         val t = input.text
         if (t.isBlank() && pending.isEmpty()) return
@@ -195,7 +194,13 @@ fun ChatScreen(
         }
             val liveCallOn by GeminiLiveSession.isConnected.collectAsState()
         val watchingOn by MessageWatcher.isWatching.collectAsState()
-        Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+            Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .androidx.compose.foundation.horizontalScroll(androidx.compose.foundation.rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 4.dp)
+        ) {
+                
             FloatingActionButton(
                 onClick = { GeminiLiveSession.toggle(context) { ordem -> vm.startCardPrompt(ordem) } }
             ) {
@@ -298,7 +303,94 @@ fun ChatScreen(
                 )
                         }
                         
-        }
+                    var showVoiceDialog by remember { mutableStateOf(false) }
+            var currentVoiceEngine by remember {
+                mutableStateOf(GiovannaSpeaker.getSelectedEngine(context))
+            }
+
+            FloatingActionButton(
+                onClick = { showVoiceDialog = true },
+                modifier = Modifier.padding(start = 8.dp)
+            ) {
+                Text(
+                    text = "Voz: ${GiovannaSpeaker.getEngineLabel(currentVoiceEngine)}",
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+            }
+
+            if (showVoiceDialog) {
+                var selectedEngine by remember { mutableStateOf(currentVoiceEngine) }
+                var apiKeysInput by remember {
+                    mutableStateOf(GiovannaSpeaker.getSavedApiKeysRaw(context, currentVoiceEngine))
+                }
+                val engines = listOf(
+                    GiovannaSpeaker.ENGINE_ANDROID to "Celular",
+                    GiovannaSpeaker.ENGINE_ELEVEN to "ElevenLabs",
+                    GiovannaSpeaker.ENGINE_GROQ to "Groq TTS"
+                )
+
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { showVoiceDialog = false },
+                    title = { Text("Voz da Giovanna") },
+                    text = {
+                        Column {
+                            Text(
+                                text = "Motor de voz (se a chave falhar/acabar, usa o Celular automaticamente):",
+                                modifier = Modifier.padding(bottom = 8.dp)
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                engines.forEach { (id, label) ->
+                                    androidx.compose.material3.FilterChip(
+                                        selected = selectedEngine == id,
+                                        onClick = {
+                                            selectedEngine = id
+                                            apiKeysInput = GiovannaSpeaker.getSavedApiKeysRaw(context, id)
+                                        },
+                                        label = { Text(label) }
+                                    )
+                                }
+                            }
+                            if (selectedEngine != GiovannaSpeaker.ENGINE_ANDROID) {
+                                androidx.compose.material3.OutlinedTextField(
+                                    value = apiKeysInput,
+                                    onValueChange = { apiKeysInput = it },
+                                    label = { Text("Cole 1 ou várias chaves (uma por linha)") },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    minLines = 2,
+                                    maxLines = 4
+                                )
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                GiovannaSpeaker.saveConfig(context, selectedEngine, apiKeysInput)
+                                currentVoiceEngine = selectedEngine
+                                showVoiceDialog = false
+                                GiovannaSpeaker.speak(
+                                    context,
+                                    "Voz salva! Se a chave acabar ou falhar, eu uso a voz do celular automaticamente."
+                                )
+                            }
+                        ) {
+                            Text("Salvar")
+                        }
+                    },
+                    dismissButton = {
+                        androidx.compose.material3.TextButton(
+                            onClick = { showVoiceDialog = false }
+                        ) {
+                            Text("Cancelar")
+                        }
+                    }
+                )
+            }
+            }
+            
         
 
  
