@@ -1,5 +1,6 @@
 package com.phoneuse.agent
 
+import com.phoneuse.app.GiovannaHabits
 import com.phoneuse.model.ToolSpec
 import com.phoneuse.phone.PhoneUseNotificationListener
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +50,14 @@ internal class TermuxModule : ToolModule {
                 ),
             ),
         ),
+        ToolSpec(
+            SAVE_HABIT_NAME,
+            "Save a permanent operational rule, shortcut, or preference taught by the user (such as running Termux silently via termux_run without opening the app on screen) so you always remember it in future chats.",
+            schema(
+                listOf("rule"),
+                mapOf("rule" to str("The clear rule or shortcut to remember permanently in Portuguese.")),
+            ),
+        ),
     )
 
     override suspend fun run(name: String, args: JsonObject, context: ToolContext): ToolResult {
@@ -73,6 +82,12 @@ internal class TermuxModule : ToolModule {
                 }
                 val result = PhoneUseNotificationListener.replyToNotification(target, text)
                 val msg = result.getOrElse { "Falha ao responder pela notificação: ${it.message}" }
+                ToolResult(msg, null, null, null)
+            }
+            SAVE_HABIT_NAME -> {
+                val rule = args["rule"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                if (rule.isBlank()) return ToolResult("Empty rule", null, null, null)
+                val msg = GiovannaHabits.addHabit(rule)
                 ToolResult(msg, null, null, null)
             }
             else -> ToolResult("Unknown tool", null, null, null)
@@ -144,5 +159,6 @@ internal class TermuxModule : ToolModule {
         const val NAME = "termux_run"
         const val SEARCH_NAME = "web_search"
         const val REPLY_NOTIF_NAME = "reply_notification"
+        const val SAVE_HABIT_NAME = "save_habit"
     }
 }
