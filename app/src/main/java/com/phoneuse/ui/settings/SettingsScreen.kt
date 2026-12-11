@@ -369,6 +369,8 @@ fun SettingsScreen(
                     Text(tr("Delete all chats and memory", "모든 대화와 기억 삭제"), fontSize = 15.sp, color = c.danger)
                 }
             }
+
+            Section(tr("About", "정보"))
             Group {
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 8.dp),
@@ -377,103 +379,12 @@ fun SettingsScreen(
                     Text(tr("Version", "버전"), Modifier.weight(1f), fontSize = 15.sp, color = c.text)
                     Text(BuildConfig.VERSION_NAME, style = MonoStyle, fontSize = 13.5.sp, color = c.textSub)
                 }
-                SubRow(tr("Open-source licenses", "오픈소스 라이선스"), tr("Libraries bundled in this app", "이 앱에 들어 있는 라이브러리")) { licensesOpen = true }
-
-                var showVoiceDialog by remember { mutableStateOf(false) }
-                var currentVoiceEngine by remember {
-                    mutableStateOf(com.phoneuse.app.GiovannaSpeaker.getSelectedEngine(context))
-                }
-
-                SubRow(
-                    title = "Voz da Giovanna (Plano B: Celular)",
-                    sub = "Motor ativo: ${com.phoneuse.app.GiovannaSpeaker.getEngineLabel(currentVoiceEngine)}",
-                    onClick = { showVoiceDialog = true }
-                )
-
-                if (showVoiceDialog) {
-                    var selectedEngine by remember { mutableStateOf(currentVoiceEngine) }
-                    var apiKeysInput by remember {
-                        mutableStateOf(com.phoneuse.app.GiovannaSpeaker.getSavedApiKeysRaw(context, currentVoiceEngine))
-                    }
-                    val engines = listOf(
-                        com.phoneuse.app.GiovannaSpeaker.ENGINE_ANDROID to "Celular (Neural Offline - Padrão)",
-                        com.phoneuse.app.GiovannaSpeaker.ENGINE_ELEVEN to "ElevenLabs (Rodízio de Chaves)",
-                        com.phoneuse.app.GiovannaSpeaker.ENGINE_GROQ to "Groq TTS (Rodízio de Chaves)"
-                    )
-
-                    AlertDialog(
-                        onDismissRequest = { showVoiceDialog = false },
-                        containerColor = c.surface,
-                        shape = RoundedCornerShape(22.dp),
-                        title = { Text("Voz da Giovanna", fontSize = 18.sp, color = c.text) },
-                        text = {
-                            Column {
-                                Text(
-                                    text = "Escolha o motor de voz. Se alguma chave acabar ou falhar, ela pula para a próxima ou usa o Celular automaticamente:",
-                                    fontSize = 13.sp,
-                                    color = c.textSub,
-                                    modifier = Modifier.padding(bottom = 10.dp)
-                                )
-                                engines.forEach { (id, label) ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(44.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .selectable(selected = selectedEngine == id, role = Role.RadioButton) {
-                                                selectedEngine = id
-                                                apiKeysInput = com.phoneuse.app.GiovannaSpeaker.getSavedApiKeysRaw(context, id)
-                                            }
-                                            .padding(horizontal = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        androidx.compose.material3.RadioButton(
-                                            selected = selectedEngine == id,
-                                            onClick = null
-                                        )
-                                        Spacer(Modifier.width(10.dp))
-                                        Text(label, fontSize = 14.sp, color = c.text)
-                                    }
-                                }
-                                if (selectedEngine != com.phoneuse.app.GiovannaSpeaker.ENGINE_ANDROID) {
-                                    androidx.compose.material3.OutlinedTextField(
-                                        value = apiKeysInput,
-                                        onValueChange = { apiKeysInput = it },
-                                        label = { Text("Cole 1 ou várias chaves (uma por linha)") },
-                                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                                        minLines = 2,
-                                        maxLines = 4
-                                    )
-                                }
-                            }
-                        },
-                        confirmButton = {
-                            TextButton(
-                                onClick = {
-                                    com.phoneuse.app.GiovannaSpeaker.saveConfig(context, selectedEngine, apiKeysInput)
-                                    currentVoiceEngine = selectedEngine
-                                    showVoiceDialog = false
-                                    com.phoneuse.app.GiovannaSpeaker.speak(
-                                        context,
-                                        "Voz salva! Se a chave acabar ou falhar, eu uso a voz do celular automaticamente."
-                                    )
-                                }
-                            ) {
-                                Text("Salvar", color = c.text, fontSize = 15.sp)
-                            }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = { showVoiceDialog = false }) {
-                                Text("Cancelar", color = c.textSub, fontSize = 15.sp)
-                            }
-                        }
-                    )
-                }
+                SubRow(tr("Open-source licenses", "오픈소스 라이선스"), tr("Libraries bundled in this app", "이 앱에 들어 있는 라이브러리"), onClick = { licensesOpen = true })
             }
         }
     }
 
-if (themeDialog) {
+    if (themeDialog) {
         AlertDialog(
             onDismissRequest = { themeDialog = false },
             containerColor = c.surface,
