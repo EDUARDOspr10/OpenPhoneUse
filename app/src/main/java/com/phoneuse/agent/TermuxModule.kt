@@ -1,6 +1,7 @@
 package com.phoneuse.agent
 
 import com.phoneuse.model.ToolSpec
+import com.phoneuse.phone.PhoneUseNotificationListener
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
@@ -37,6 +38,17 @@ internal class TermuxModule : ToolModule {
                 mapOf("query" to str("The search query in Portuguese or English.")),
             ),
         ),
+        ToolSpec(
+            REPLY_NOTIF_NAME,
+            "Reply directly to a recent incoming message notification (such as Instagram or WhatsApp) in the background without opening any app or touching the screen.",
+            schema(
+                listOf("sender_or_key", "reply_text"),
+                mapOf(
+                    "sender_or_key" to str("The sender name or notification key from the incoming notification."),
+                    "reply_text" to str("The message text to send in the quick reply."),
+                ),
+            ),
+        ),
     )
 
     override suspend fun run(name: String, args: JsonObject, context: ToolContext): ToolResult {
@@ -52,6 +64,16 @@ internal class TermuxModule : ToolModule {
                 if (query.isBlank()) return ToolResult("Empty query", null, null, null)
                 val output = searchWebSilently(query)
                 ToolResult(output, null, null, null)
+            }
+            REPLY_NOTIF_NAME -> {
+                val target = args["sender_or_key"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val text = args["reply_text"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                if (target.isBlank() || text.isBlank()) {
+                    return ToolResult("Missing sender_or_key or reply_text", null, null, null)
+                }
+                val result = PhoneUseNotificationListener.replyToNotification(context.appContext, target, text)
+                val msg = result.getOrElse { "Falha ao responder pela notificação: ${it.message}" }
+                ToolResult(msg, null, null, null)
             }
             else -> ToolResult("Unknown tool", null, null, null)
         }
@@ -121,5 +143,6 @@ internal class TermuxModule : ToolModule {
     companion object {
         const val NAME = "termux_run"
         const val SEARCH_NAME = "web_search"
+        const val REPLY_NOTIF_NAME = "reply_notification"
     }
 }
