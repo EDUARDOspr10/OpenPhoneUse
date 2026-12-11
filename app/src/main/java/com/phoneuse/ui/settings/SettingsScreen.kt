@@ -469,11 +469,9 @@ fun SettingsScreen(
                     }
                 }
             )
-        }
     }
-
-    
-    if (themeDialog) {
+}
+if (themeDialog) {
         AlertDialog(
             onDismissRequest = { themeDialog = false },
             containerColor = c.surface,
