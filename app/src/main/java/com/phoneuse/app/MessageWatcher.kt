@@ -8,20 +8,30 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.Collections
 
 object MessageWatcher {
     private val _isWatching = MutableStateFlow(false)
     val isWatching: StateFlow<Boolean> = _isWatching
 
-    private val _currentSeconds = MutableStateFlow(15)
+    private val _currentSeconds = MutableStateFlow(0)
     val currentSeconds: StateFlow<Int> = _currentSeconds
 
-    private var watchJob: Job? = null
+    private var activeCallback: ((String) -> Unit)? = null
+    private var cooldownJob: Job? = null
+    private val answeredKeys = Collections.synchronizedSet(LinkedHashSet<String>())
+
+    val SUPPORTED_APPS = listOf(
+        "com.instagram.android" to "Instagram",
+        "com.whatsapp" to "WhatsApp",
+        "com.whatsapp.w4b" to "WhatsApp Business",
+        "org.telegram.messenger" to "Telegram",
+        "com.facebook.orca" to "Messenger"
+    )
 
     private const val DEFAULT_PROMPT =
-        "Verifique as notificações recentes de WhatsApp ou Instagram. Se houver mensagem nova que ainda não foi lida, me dê um resumo rápido e carinhoso dizendo quem mandou e o assunto. Se não houver novidade, responda apenas: Sem novidades."
+        "Responda de forma natural, rápida e bem-humorada como se fosse eu, usando a ferramenta reply_notification."
 
     fun getSavedPrompt(context: Context): String {
         val prefs = context.getSharedPreferences("vigia_prefs", Context.MODE_PRIVATE)
@@ -30,13 +40,26 @@ object MessageWatcher {
 
     fun getSavedSeconds(context: Context): Int {
         val prefs = context.getSharedPreferences("vigia_prefs", Context.MODE_PRIVATE)
-        val saved = prefs.getInt("custom_seconds", 15)
+        val saved = prefs.getInt("custom_seconds", 0)
         _currentSeconds.value = saved
         return saved
     }
 
+    fun getAllowedPackages(context: Context): Set<String> {
+        val prefs = context.getSharedPreferences("vigia_prefs", Context.MODE_PRIVATE)
+        return prefs.getStringSet("allowed_packages", setOf("com.instagram.android"))
+            ?: setOf("com.instagram.android")
+    }
+
+    fun setAllowedPackages(context: Context, packages: Set<String>) {
+        context.getSharedPreferences("vigia_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putStringSet("allowed_packages", packages)
+            .apply()
+    }
+
     fun formatLabel(seconds: Int): String {
-        return if (seconds >= 60) "${seconds / 60}m" else "${seconds}s"
+        return if (seconds <= 0) "Auto" else if (seconds >= 60) "${seconds / 60}m" else "${seconds}s"
     }
 
     fun startWithConfig(
@@ -46,37 +69,76 @@ object MessageWatcher {
         onCheckMessages: (String) -> Unit
     ) {
         val userOrder = customPrompt.trim().ifBlank { DEFAULT_PROMPT }
-        val finalSeconds = if (intervalSeconds < 5) 15 else intervalSeconds
 
         context.getSharedPreferences("vigia_prefs", Context.MODE_PRIVATE)
             .edit()
             .putString("custom_prompt", userOrder)
-            .putInt("custom_seconds", finalSeconds)
+            .putInt("custom_seconds", intervalSeconds)
             .apply()
 
-        val silentSystemPrompt =
-            "MODO VIGIA SILENCIOSO (SEGUNDO PLANO): Use APENAS a ferramenta interna notifications_recent para ler as notificações do sistema. É PROIBIDO usar get_screen, open_app, tap ou scroll na tela. Execute a seguinte instrução do Eduardo apenas lendo os dados das notificações: $userOrder"
-
         stop()
-        _currentSeconds.value = finalSeconds
+        activeCallback = onCheckMessages
+        _currentSeconds.value = intervalSeconds
         _isWatching.value = true
 
-        val label = formatLabel(finalSeconds)
-        Toast.makeText(context, "Vigia silencioso ativo a cada $label", Toast.LENGTH_SHORT).show()
+        val allowedNames = SUPPORTED_APPS
+            .filter { getAllowedPackages(context).contains(it.first) }
+            .joinToString(", ") { it.second }
+            .ifBlank { "Nenhum app marcado" }
 
-        watchJob = CoroutineScope(Dispatchers.Main).launch {
-            while (isActive && _isWatching.value) {
-                onCheckMessages(silentSystemPrompt)
-                delay(finalSeconds * 1000L)
+        Toast.makeText(context, "Vigia ativo ($allowedNames) — dispara ao receber msg", Toast.LENGTH_SHORT).show()
+    }
+
+    fun onNewNotification(
+        context: Context,
+        packageName: String,
+        appLabel: String,
+        sender: String,
+        message: String,
+        notificationKey: String
+    ) {
+        if (!_isWatching.value) return
+        val callback = activeCallback ?: return
+        val allowed = getAllowedPackages(context)
+        if (!allowed.contains(packageName)) return
+
+        val fingerprint = "$packageName|$sender|$message"
+        if (!answeredKeys.add(fingerprint)) return
+        if (answeredKeys.size > 100) {
+            answeredKeys.clear()
+            answeredKeys.add(fingerprint)
+        }
+
+        val userOrder = getSavedPrompt(context)
+        val prompt = """
+            MODO VIGIA INVISÍVEL (POR BAIXO DOS PANOS):
+            Chegou uma nova notificação agora:
+            - Aplicativo: $appLabel ($packageName)
+            - Remetente: $sender
+            - Mensagem: $message
+            - Chave da notificação: $notificationKey
+
+            REGRAS OBRIGATÓRIAS:
+            1. É PROIBIDO usar get_screen, open_app, tap ou scroll na tela. Faça tudo invisível em segundo plano.
+            2. Siga esta instrução do Eduardo para decidir se e como responder: $userOrder
+            3. Se decidir responder, use OBRIGATORIAMENTE a ferramenta `reply_notification` passando `sender_or_key` = "$notificationKey" e `reply_text` com a sua resposta.
+            4. Se a instrução disser para ignorar esse contato ou assunto, apenas diga que ignorou sem chamar `reply_notification`.
+        """.trimIndent()
+
+        cooldownJob = CoroutineScope(Dispatchers.Main).launch {
+            delay(1500L)
+            if (_isWatching.value) {
+                callback(prompt)
             }
         }
     }
 
     fun stop() {
         _isWatching.value = false
+        activeCallback = null
         try {
-            watchJob?.cancel()
+            cooldownJob?.cancel()
         } catch (_: Exception) {}
-        watchJob = null
+        cooldownJob = null
     }
 }
