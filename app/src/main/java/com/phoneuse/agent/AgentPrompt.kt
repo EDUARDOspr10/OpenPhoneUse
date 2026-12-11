@@ -182,17 +182,23 @@ object AgentPrompt {
     ): String = buildString {
         append(personal(personalization)).append("\n\n")
         append(INSTRUCTIONS)
+        val habitsBlock = com.phoneuse.app.GiovannaHabits.getPromptBlock()
+        if (habitsBlock.isNotBlank()) {
+            append(habitsBlock)
+        }
         // Only when the hosted web search tool is on (settings "웹 검색").
         if (webSearch) append("\n\nWeb search:\n").append(WEB_SEARCH_HINT)
         if (memoryOn) {
             append("\n\n").append(MEMORY_RULES)
             if (autoRemember) {
                 append("\n- ").append(AUTO_REMEMBER)
+                append("\n- When the user teaches you a preferred way, shortcut or rule for operating apps or tools (for example using Termux silently instead of opening the app), ALWAYS save it immediately using `save_habit`.")
                 append("\n").append(REMEMBER_RULES)
             }
             append("\n- ").append(NO_THIRD_PARTY_MEMORY)
         }
     }
+    
 
     /**
      * The "기억" block of [memories] (already chosen and budgeted by [MemoryRanker.top]), sent as a developer
