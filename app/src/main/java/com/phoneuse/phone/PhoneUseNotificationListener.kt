@@ -136,25 +136,28 @@ class PhoneUseNotificationListener : NotificationListenerService() {
         }
     }
 
-    data class ReplyActionEntry(
-        val key: String,
-        val packageName: String,
-        val sender: String,
-        val pendingIntent: PendingIntent,
-        val remoteInput: RemoteInput,
-        val postedAt: Long
-    )
+        fun replyToNotification(query: String, replyText: String): Result<String> {
+            val ctx = instance?.applicationContext
+                ?: return Result.failure(IllegalStateException("Serviço de notificações desconectado."))
+            val cleanQuery = query.trim().lowercase()
+            val entry = replyActions[query.trim()]
+                ?: replyActionsBySender.entries.firstOrNull { (k, v) ->
+                    k.contains(cleanQuery) || v.sender.lowercase().contains(cleanQuery)
+                }?.value
+                ?: return Result.failure(IllegalStateException("Nenhuma notificação com resposta rápida encontrada para '$query'."))
 
-    companion object {
-        private const val TAG = "NotificationListener"
-
-        private val GONE_REASONS = setOf(
-            REASON_CLICK, REASON_CANCEL, REASON_CANCEL_ALL, REASON_APP_CANCEL, REASON_APP_CANCEL_ALL, REASON_GROUP_SUMMARY_CANCELED,
-        )
-
-        @Volatile private var instance: PhoneUseNotificationListener? = null
-        private val replyActions = ConcurrentHashMap<String, ReplyActionEntry>()
-        private val replyActionsBySender = ConcurrentHashMap<String, ReplyActionEntry>()
+            return try {
+                val intent = Intent()
+                val bundle = Bundle()
+                bundle.putCharSequence(entry.remoteInput.resultKey, replyText)
+                RemoteInput.addResultsToIntent(arrayOf(entry.remoteInput), intent, bundle)
+                entry.pendingIntent.send(ctx, 0, intent)
+                replyActions.remove(entry.key)
+                Result.success("Resposta enviada com sucesso para ${entry.sender} (${entry.packageName}).")
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
 
         fun enabled(context: Context): Boolean =
             NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
