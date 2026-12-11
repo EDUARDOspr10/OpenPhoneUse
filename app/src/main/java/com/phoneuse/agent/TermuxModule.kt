@@ -11,11 +11,12 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 internal class TermuxModule : ToolModule {
     private val client = OkHttpClient.Builder()
-        .connectTimeout(3, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .build()
 
@@ -28,39 +29,97 @@ internal class TermuxModule : ToolModule {
                 mapOf("command" to str("The command to send to Termux (prefix with '!' for shell execution).")),
             ),
         ),
+        ToolSpec(
+            SEARCH_NAME,
+            "Search the web silently in the background for up-to-date news, facts, prices, sports scores, or general information without opening a browser on screen.",
+            schema(
+                listOf("query"),
+                mapOf("query" to str("The search query in Portuguese or English.")),
+            ),
+        ),
     )
 
     override suspend fun run(name: String, args: JsonObject, context: ToolContext): ToolResult {
-        if (name != NAME) return ToolResult("Unknown tool", null, null, null)
-        val cmd = args["command"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-        if (cmd.isBlank()) return ToolResult("Empty command", null, null, null)
-
-        val output = withContext(Dispatchers.IO) {
-            try {
-                val payload = JSONObject().apply { put("comando", cmd) }
-                val request = Request.Builder()
-                    .url("http://127.0.0.1:8080")
-                    .addHeader("Content-Type", "application/json")
-                    .post(payload.toString().toRequestBody("application/json".toMediaType()))
-                    .build()
-
-                client.newCall(request).execute().use { response ->
-                    val bodyStr = response.body?.string().orEmpty()
-                    try {
-                        JSONObject(bodyStr).optString("resposta", bodyStr)
-                    } catch (_: Exception) {
-                        bodyStr
-                    }.ifBlank { "Termux executed with no output." }
-                }
-            } catch (e: Exception) {
-                "Termux bridge offline (127.0.0.1:8080). Ask the user to run 'python ponte.py &' in Termux."
+        return when (name) {
+            NAME -> {
+                val cmd = args["command"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                if (cmd.isBlank()) return ToolResult("Empty command", null, null, null)
+                val output = runTermux(cmd)
+                ToolResult(output, null, null, null)
             }
+            SEARCH_NAME -> {
+                val query = args["query"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                if (query.isBlank()) return ToolResult("Empty query", null, null, null)
+                val output = searchWebSilently(query)
+                ToolResult(output, null, null, null)
+            }
+            else -> ToolResult("Unknown tool", null, null, null)
         }
+    }
 
-        return ToolResult(output, null, null, null)
+    private suspend fun runTermux(cmd: String): String = withContext(Dispatchers.IO) {
+        try {
+            val payload = JSONObject().apply { put("comando", cmd) }
+            val request = Request.Builder()
+                .url("http://127.0.0.1:8080")
+                .addHeader("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                val bodyStr = response.body?.string().orEmpty()
+                try {
+                    JSONObject(bodyStr).optString("resposta", bodyStr)
+                } catch (_: Exception) {
+                    bodyStr
+                }.ifBlank { "Termux executed with no output." }
+            }
+        } catch (e: Exception) {
+            "Termux bridge offline (127.0.0.1:8080). Ask the user to run 'python ponte.py &' in Termux."
+        }
+    }
+
+    private suspend fun searchWebSilently(query: String): String = withContext(Dispatchers.IO) {
+        try {
+            val encoded = URLEncoder.encode(query, "UTF-8")
+            val host = listOf("html", "duckduckgo", "com").joinToString(".")
+            val url = "https://$host/html/?q=$encoded"
+            val request = Request.Builder()
+                .url(url)
+                .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                val html = response.body?.string().orEmpty()
+                val snippets = Regex("""class="result__snippet"[^>]*>(.*?)</a>""", RegexOption.DOT_MATCHES_ALL)
+                    .findAll(html)
+                    .map { match ->
+                        match.groupValues[1]
+                            .replace(Regex("<[^>]+>"), "")
+                            .replace("&quot;", "\"")
+                            .replace("&amp;", "&")
+                            .replace("&#x27;", "'")
+                            .replace(Regex("\\s+"), " ")
+                            .trim()
+                    }
+                    .filter { it.isNotBlank() }
+                    .take(5)
+                    .toList()
+
+                if (snippets.isNotEmpty()) {
+                    "Resultados da pesquisa na internet para '$query':\n" +
+                        snippets.mapIndexed { i, s -> "${i + 1}. $s" }.joinToString("\n")
+                } else {
+                    "Nenhum trecho encontrado diretamente para '$query'."
+                }
+            }
+        } catch (e: Exception) {
+            "Erro ao pesquisar na internet: ${e.message}"
+        }
     }
 
     companion object {
         const val NAME = "termux_run"
+        const val SEARCH_NAME = "web_search"
     }
 }
