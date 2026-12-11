@@ -71,7 +71,7 @@ internal class TermuxModule : ToolModule {
                 if (target.isBlank() || text.isBlank()) {
                     return ToolResult("Missing sender_or_key or reply_text", null, null, null)
                 }
-                val result = PhoneUseNotificationListener.replyToNotification(context.appContext, target, text)
+                val result = PhoneUseNotificationListener.replyToNotification(target, text)
                 val msg = result.getOrElse { "Falha ao responder pela notificação: ${it.message}" }
                 ToolResult(msg, null, null, null)
             }
