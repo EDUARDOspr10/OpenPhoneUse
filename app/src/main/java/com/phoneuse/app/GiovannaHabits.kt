@@ -15,20 +15,27 @@ object GiovannaHabits {
     )
 
     @Volatile
+    private var appCtx: Context? = null
+
+    @Volatile
     private var cachedBlock: String = ""
 
     fun init(context: Context) {
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val ctx = context.applicationContext
+        appCtx = ctx
+        val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         if (!prefs.getBoolean(KEY_INITIALIZED, false)) {
-            saveList(context, DEFAULT_HABITS)
+            saveList(ctx, DEFAULT_HABITS)
             prefs.edit().putBoolean(KEY_INITIALIZED, true).apply()
         } else {
-            refreshCache(context)
+            refreshCache(ctx)
         }
     }
 
     fun getHabits(context: Context): List<String> {
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val ctx = context.applicationContext
+        appCtx = ctx
+        val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val raw = prefs.getString(KEY_HABITS, null) ?: return emptyList()
         return try {
             val arr = JSONArray(raw)
@@ -38,23 +45,26 @@ object GiovannaHabits {
         }
     }
 
-    fun addHabit(context: Context, rule: String): String {
+    fun addHabit(rule: String, context: Context? = null): String {
+        val ctx = context?.applicationContext ?: appCtx
+            ?: return "Memória ainda não inicializada."
         val clean = rule.trim()
         if (clean.isBlank()) return "Regra vazia."
-        val current = getHabits(context).toMutableList()
+        val current = getHabits(ctx).toMutableList()
         if (current.any { it.equals(clean, ignoreCase = true) }) {
             return "Essa regra já está salva na memória."
         }
         current.add(clean)
-        saveList(context, current)
+        saveList(ctx, current)
         return "Regra salva permanentemente na memória: $clean"
     }
 
     fun removeHabitAt(context: Context, index: Int) {
-        val current = getHabits(context).toMutableList()
+        val ctx = context.applicationContext
+        val current = getHabits(ctx).toMutableList()
         if (index in current.indices) {
             current.removeAt(index)
-            saveList(context, current)
+            saveList(ctx, current)
         }
     }
 
