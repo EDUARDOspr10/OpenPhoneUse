@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -232,27 +233,33 @@ fun ChatScreen(
                 )
             }
 
-            if (showVigiaDialog) {
-                var vigiaPromptText by androidx.compose.runtime.remember {
-                    androidx.compose.runtime.mutableStateOf(MessageWatcher.getSavedPrompt(context))
+                    if (showVigiaDialog) {
+                var vigiaPromptText by remember {
+                    mutableStateOf(MessageWatcher.getSavedPrompt(context))
                 }
-                var selectedSeconds by androidx.compose.runtime.remember {
-                    androidx.compose.runtime.mutableStateOf(MessageWatcher.getSavedSeconds(context))
+                var allowedApps by remember {
+                    mutableStateOf(MessageWatcher.getAllowedPackages(context))
                 }
-                val timeOptions = listOf(15 to "15s", 30 to "30s", 60 to "1 min", 300 to "5 min")
+                var selectedSeconds by remember {
+                    mutableStateOf(MessageWatcher.getSavedSeconds(context))
+                }
+                val timeOptions = listOf(0 to "Auto", 15 to "15s", 30 to "30s", 60 to "1 min", 300 to "5 min")
 
                 androidx.compose.material3.AlertDialog(
                     onDismissRequest = { showVigiaDialog = false },
-                    title = { Text("Configurar Vigia") },
+                    title = { Text("Configurar Vigia Invisível") },
                     text = {
-                        Column {
+                        Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                             Text(
-                                text = "Intervalo de repetição:",
+                                text = "Modo de disparo:",
                                 modifier = Modifier.padding(bottom = 6.dp)
                             )
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(bottom = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 timeOptions.forEach { (sec, label) ->
                                     androidx.compose.material3.FilterChip(
@@ -262,17 +269,50 @@ fun ChatScreen(
                                     )
                                 }
                             }
+                            Text(
+                                text = "Quais apps ela pode responder por baixo dos panos?",
+                                modifier = Modifier.padding(bottom = 6.dp)
+                            )
+                            MessageWatcher.SUPPORTED_APPS.forEach { (pkg, label) ->
+                                val isChecked = allowedApps.contains(pkg)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            allowedApps = if (isChecked) allowedApps - pkg else allowedApps + pkg
+                                        }
+                                        .padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    androidx.compose.material3.Checkbox(
+                                        checked = isChecked,
+                                        onCheckedChange = { checked ->
+                                            allowedApps = if (checked) allowedApps + pkg else allowedApps - pkg
+                                        }
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(text = label)
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
                             androidx.compose.material3.OutlinedTextField(
                                 value = vigiaPromptText,
                                 onValueChange = { vigiaPromptText = it },
-                                label = { Text("O que ela deve fazer?") },
-                                modifier = Modifier.fillMaxWidth()
+                                label = { Text("Instrução de resposta (ex: responder só fulano)") },
+                                modifier = Modifier.fillMaxWidth(),
+                                minLines = 2,
+                                maxLines = 4
                             )
                         }
                     },
                     confirmButton = {
                         androidx.compose.material3.TextButton(
                             onClick = {
+                                if (allowedApps.isEmpty()) {
+                                    Toast.makeText(context, "Marque pelo menos 1 aplicativo!", Toast.LENGTH_SHORT).show()
+                                    return@TextButton
+                                }
+                                MessageWatcher.setAllowedPackages(context, allowedApps)
                                 showVigiaDialog = false
                                 MessageWatcher.startWithConfig(context, vigiaPromptText, selectedSeconds) { prompt ->
                                     vm.startCardPrompt(prompt)
@@ -290,7 +330,8 @@ fun ChatScreen(
                         }
                     }
                 )
-            }
+                    }
+                    
             
                         FloatingActionButton(
                 onClick = {
