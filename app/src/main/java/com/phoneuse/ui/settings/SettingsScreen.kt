@@ -471,7 +471,7 @@ fun SettingsScreen(
             )
     }
 }
-    }
+
 if (themeDialog) {
         AlertDialog(
             onDismissRequest = { themeDialog = false },
