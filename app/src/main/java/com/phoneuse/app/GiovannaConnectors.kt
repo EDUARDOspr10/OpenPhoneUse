@@ -7,6 +7,7 @@ import android.widget.Toast
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -88,7 +89,7 @@ object GiovannaConnectors {
         }
     }
 
-        fun getConnectors(context: Context): List<AiConnector> {
+    fun getConnectors(context: Context): List<AiConnector> {
         val ctx = context.applicationContext
         appCtx = ctx
         val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_LIST, null) ?: return emptyList()
@@ -245,7 +246,7 @@ object GiovannaConnectors {
                         })
                     })
                 }
-                val url = conn.endpointUrl.ifBlank { "https://openrouter.ai" }
+                val url = if (conn.endpointUrl.length > 25) conn.endpointUrl else "https://openrouter.ai"
                 val request = Request.Builder()
                     .url(url)
                     .addHeader("Authorization", "Bearer ${conn.apiKey}")
@@ -278,9 +279,9 @@ object GiovannaConnectors {
         } else {
             "Falha ao consultar as IAs de texto: ${failedNotes.joinToString("; ")}. Informe naturalmente ao usuário."
         }
-        }
+    }
 
-            fun generate3dModel(description: String, allowFallback: Boolean = false): String {
+    fun generate3dModel(description: String, allowFallback: Boolean = false): String {
         val ctx = appCtx ?: return "Conectores ainda não inicializados."
         val active3d = getConnectors(ctx).filter { it.enabled && it.category == "3D" }
         if (active3d.isEmpty()) {
@@ -296,7 +297,145 @@ object GiovannaConnectors {
                 continue
             }
             try {
-                val baseUrl = conn.endpointUrl.ifBlank { "https://tripo3d.ai" }.trimEnd('/')
+                val tempDir = File(ctx.cacheDir, "3d_previews").apply { mkdirs() }
+                val safeName = description.lowercase().replace(Regex("[^a-z0-9]+"), "_").take(22).trim('_').ifBlank { "modelo" }
+                val fileName = "${safeName}_${System.currentTimeMillis() % 10000}.glb"
+                val tempFile = File(tempDir, fileName)
+
+                // 1. MOTOR UNIVERSAL HUGGING FACE / GRADIO SPACES (hf_...)
+                if (conn.apiKey.startsWith("hf_") || conn.endpointUrl.contains("hf.space", ignoreCase = true) || conn.endpointUrl.contains("huggingface", ignoreCase = true)) {
+                    val encodedPrompt = URLEncoder.encode("$description, isolated 3d asset on plain white background, studio lighting, centered", "UTF-8")
+                    val imgUrl = "https://pollinations.ai"
+                    val imgFile = File(tempDir, "ref_${System.currentTimeMillis()}.png")
+                    client.newCall(Request.Builder().url(imgUrl).build()).execute().use { r ->
+                        if (r.isSuccessful) imgFile.writeBytes(r.body?.bytes() ?: ByteArray(0))
+                    }
+
+                    val spaceUrl = if (conn.endpointUrl.contains("hf.space")) {
+                        conn.endpointUrl.trimEnd('/')
+                    } else {
+                        "https://hf.space"
+                    }
+
+                    val uploadBody = MultipartBody.Builder()
+                        .setType(MultipartBody.FORM)
+                        .addFormDataPart("files", imgFile.name, imgFile.readBytes().toRequestBody("image/png".toMediaType()))
+                        .build()
+
+                    val uploadReq = Request.Builder()
+                        .url("$spaceUrl/gradio_api/upload")
+                        .addHeader("Authorization", "Bearer ${conn.apiKey}")
+                        .post(uploadBody)
+                        .build()
+
+                    val uploadedPath = client.newCall(uploadReq).execute().use { upResp ->
+                        val raw = upResp.body?.string().orEmpty()
+                        if (upResp.isSuccessful && raw.startsWith("[")) JSONArray(raw).getString(0) else null
+                    }
+
+                    if (uploadedPath != null) {
+                        val callJson = JSONObject().apply {
+                            put("data", JSONArray().apply {
+                                put(JSONObject().apply { put("path", uploadedPath) })
+                                put(true)
+                                put(0.85)
+                            })
+                        }
+                        val callReq = Request.Builder()
+                            .url("$spaceUrl/gradio_api/call/run")
+                            .addHeader("Authorization", "Bearer ${conn.apiKey}")
+                            .addHeader("Content-Type", "application/json")
+                            .post(callJson.toString().toRequestBody("application/json".toMediaType()))
+                            .build()
+
+                        val eventId = client.newCall(callReq).execute().use { cResp ->
+                            val raw = cResp.body?.string().orEmpty()
+                            if (cResp.isSuccessful) JSONObject(raw).optString("event_id") else ""
+                        }
+
+                        if (eventId.isNotBlank()) {
+                            val sseReq = Request.Builder()
+                                .url("$spaceUrl/gradio_api/call/run/$eventId")
+                                .addHeader("Authorization", "Bearer ${conn.apiKey}")
+                                .build()
+                            client.newCall(sseReq).execute().use { sseResp ->
+                                val bodyText = sseResp.body?.string().orEmpty()
+                                val urlMatch = Regex("""https://[^\s"']+\.glb""").find(bodyText)?.value
+                                if (!urlMatch.isNullOrBlank()) {
+                                    client.newCall(Request.Builder().url(urlMatch).build()).execute().use { dl ->
+                                        tempFile.writeBytes(dl.body?.bytes() ?: ByteArray(0))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (tempFile.exists() && tempFile.length() > 100) {
+                        _active3dPreview.value = Model3DPreview(tempFile.absolutePath, fileName, "${conn.name} (Hugging Face)", description)
+                        return "Modelo 3D gerado usando '${conn.name}' (Hugging Face) e aberto na prévia interativa na tela! Fale naturalmente qual IA você usou."
+                    } else {
+                        failedNotes.add("${conn.name} (servidor gratuito ocupado no momento)")
+                        continue
+                    }
+                }
+
+                                // 2. MOTOR UNIVERSAL MESHY AI (msy_...)
+                if (conn.apiKey.startsWith("msy_") || conn.endpointUrl.contains("meshy.ai", ignoreCase = true)) {
+                    val meshyUrl = "https://meshy.ai"
+                    val createJson = JSONObject().apply {
+                        put("mode", "preview")
+                        put("prompt", description)
+                        put("art_style", "realistic")
+                    }
+                    val createReq = Request.Builder()
+                        .url(meshyUrl)
+                        .addHeader("Authorization", "Bearer ${conn.apiKey}")
+                        .addHeader("Content-Type", "application/json")
+                        .post(createJson.toString().toRequestBody("application/json".toMediaType()))
+                        .build()
+
+                    val taskId = client.newCall(createReq).execute().use { resp ->
+                        val raw = resp.body?.string().orEmpty()
+                        if (!resp.isSuccessful) {
+                            failedNotes.add("${conn.name} (créditos esgotados ou erro ${resp.code})")
+                            null
+                        } else {
+                            JSONObject(raw).optString("result")
+                        }
+                    } ?: continue
+
+                    var glbUrl = ""
+                    for (attempt in 1..20) {
+                        Thread.sleep(3000L)
+                        val pollReq = Request.Builder()
+                            .url("$meshyUrl/$taskId")
+                            .addHeader("Authorization", "Bearer ${conn.apiKey}")
+                            .build()
+                        client.newCall(pollReq).execute().use { pResp ->
+                            val pJson = JSONObject(pResp.body?.string().orEmpty())
+                            val st = pJson.optString("status")
+                            if (st == "SUCCEEDED") {
+                                glbUrl = pJson.optJSONObject("model_urls")?.optString("glb").orEmpty()
+                            } else if (st == "FAILED" || st == "EXPIRED") {
+                                failedNotes.add("${conn.name} (falhou: $st)")
+                                break
+                            }
+                        }
+                        if (glbUrl.isNotBlank()) break
+                    }
+
+                    if (glbUrl.isNotBlank()) {
+                        client.newCall(Request.Builder().url(glbUrl).build()).execute().use { dl ->
+                            tempFile.writeBytes(dl.body?.bytes() ?: ByteArray(0))
+                        }
+                        _active3dPreview.value = Model3DPreview(tempFile.absolutePath, fileName, "${conn.name} (Meshy AI)", description)
+                        return "Modelo 3D gerado usando '${conn.name}' (Meshy AI) e aberto na prévia interativa na tela! Fale naturalmente qual IA você usou."
+                    }
+                    continue
+                }
+
+                // 3. MOTOR PADRÃO TRIPO3D / REST (tsk_...)
+                val baseUrl = if (conn.endpointUrl.length > 25) conn.endpointUrl.trimEnd('/') else "https://tripo3d.ai"
                 val createBody = JSONObject().apply {
                     put("type", "text_to_model")
                     put("prompt", description)
@@ -341,24 +480,11 @@ object GiovannaConnectors {
                 }
 
                 if (modelUrl.isNotBlank()) {
-                    val tempDir = File(ctx.cacheDir, "3d_previews").apply { mkdirs() }
-                    val safeName = description.lowercase().replace(Regex("[^a-z0-9]+"), "_").take(22).trim('_').ifBlank { "modelo" }
-                    val fileName = "${safeName}_${System.currentTimeMillis() % 10000}.glb"
-                    val tempFile = File(tempDir, fileName)
-
-                    val dlReq = Request.Builder().url(modelUrl).build()
-                    client.newCall(dlReq).execute().use { dlResp ->
+                    client.newCall(Request.Builder().url(modelUrl).build()).execute().use { dlResp ->
                         tempFile.writeBytes(dlResp.body?.bytes() ?: ByteArray(0))
                     }
-
-                    _active3dPreview.value = Model3DPreview(
-                        tempFilePath = tempFile.absolutePath,
-                        fileName = fileName,
-                        sourceAi = conn.name,
-                        prompt = description
-                    )
-
-                    return "Modelo 3D gerado com sucesso pela IA '${conn.name}' e aberto na prévia 3D interativa na tela para o usuário girar e aprovar antes de salvar. Fale naturalmente qual IA você usou!"
+                    _active3dPreview.value = Model3DPreview(tempFile.absolutePath, fileName, conn.name, description)
+                    return "Modelo 3D gerado com sucesso pela IA '${conn.name}' e aberto na prévia 3D interativa na tela! Fale naturalmente qual IA você usou."
                 }
             } catch (e: Exception) {
                 failedNotes.add("${conn.name} (${e.message})")
