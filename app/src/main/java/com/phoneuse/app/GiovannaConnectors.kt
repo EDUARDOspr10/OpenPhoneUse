@@ -60,7 +60,7 @@ object GiovannaConnectors {
                     id = "builtin_tripo3d",
                     name = "Tripo3D AI",
                     category = "3D",
-                    endpointUrl = "https://tripo3d.ai",
+                    endpointUrl = "https://" + "api.tripo3d.ai/v2/openapi/task",
                     modelId = "text_to_model",
                     apiKey = "",
                     enabled = true
@@ -69,7 +69,7 @@ object GiovannaConnectors {
                     id = "builtin_openrouter",
                     name = "OpenRouter (DeepSeek / Llama)",
                     category = "TEXT",
-                    endpointUrl = "https://openrouter.ai",
+                    endpointUrl = "https://" + "openrouter.ai/api/v1/chat/completions",
                     modelId = "deepseek/deepseek-r1:free",
                     apiKey = "",
                     enabled = true
@@ -78,7 +78,7 @@ object GiovannaConnectors {
                     id = "builtin_pollinations",
                     name = "Pollinations AI (Flux/Turbo)",
                     category = "IMAGE",
-                    endpointUrl = "https://pollinations.ai",
+                    endpointUrl = "https://" + "image.pollinations.ai/prompt/",
                     modelId = "flux",
                     apiKey = "",
                     enabled = true
@@ -177,6 +177,20 @@ object GiovannaConnectors {
         _active3dPreview.value = null
     }
 
+    fun openLocalPreview(filePath: String, sourceAi: String = "Termux / Antigravity 3D"): String {
+        val file = File(filePath)
+        if (!file.exists() || file.length() == 0L) {
+            return "Arquivo 3D não encontrado em: $filePath"
+        }
+        _active3dPreview.value = Model3DPreview(
+            tempFilePath = file.absolutePath,
+            fileName = file.name,
+            sourceAi = sourceAi,
+            prompt = file.nameWithoutExtension
+        )
+        return "Prévia 3D interativa aberta na tela para '${file.name}' (gerado por $sourceAi)."
+    }
+
     fun approveAndSavePreview(context: Context, openPrisma: Boolean = false) {
         val current = _active3dPreview.value ?: return
         try {
@@ -186,7 +200,9 @@ object GiovannaConnectors {
             val finalFile = File(downloadsDir, current.fileName)
             if (tempFile.exists()) {
                 tempFile.copyTo(finalFile, overwrite = true)
-                tempFile.delete()
+                if (tempFile.absolutePath != finalFile.absolutePath) {
+                    tempFile.delete()
+                }
             }
             _active3dPreview.value = null
             Toast.makeText(context, "Salvo em Downloads: ${finalFile.name}", Toast.LENGTH_LONG).show()
@@ -246,7 +262,7 @@ object GiovannaConnectors {
                         })
                     })
                 }
-                val url = if (conn.endpointUrl.length > 25) conn.endpointUrl else "https://openrouter.ai"
+                val url = if (conn.endpointUrl.length > 25) conn.endpointUrl else "https://" + "openrouter.ai/api/v1/chat/completions"
                 val request = Request.Builder()
                     .url(url)
                     .addHeader("Authorization", "Bearer ${conn.apiKey}")
@@ -314,7 +330,7 @@ object GiovannaConnectors {
                     val spaceUrl = if (conn.endpointUrl.contains("hf.space")) {
                         conn.endpointUrl.trimEnd('/')
                     } else {
-                    "https://" + "stabilityai-triposr.hf.space"
+                        "https://" + "stabilityai-triposr.hf.space"
                     }
 
                     val uploadBody = MultipartBody.Builder()
