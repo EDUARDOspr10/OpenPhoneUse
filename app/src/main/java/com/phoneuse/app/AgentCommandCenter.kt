@@ -13,6 +13,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -59,11 +60,18 @@ object AgentCommandCenter {
     private val _errorsCount = MutableStateFlow(0)
     val errorsCount: StateFlow<Int> = _errorsCount
 
+    @Volatile
+    private var appCtx: Context? = null
+
     private val jobs = ConcurrentHashMap<String, Job>()
     private val client = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
         .build()
+
+    fun init(context: Context) {
+        appCtx = context.applicationContext
+    }
 
     fun openPanel() {
         _isPanelVisible.value = true
@@ -77,7 +85,19 @@ object AgentCommandCenter {
         _isPanelVisible.value = !_isPanelVisible.value
     }
 
-    fun spawnAgent(
+    fun getLiveStatusReport(): String {
+        val current = _agents.value
+        val recentLogs = _logs.value.take(5).joinToString(" | ") { "${it.time} [${it.level}] ${it.message}" }
+        if (current.isEmpty()) {
+            return "Nenhum agente ativo no momento. Últimos registros: ${recentLogs.ifBlank { "nenhum" }}"
+        }
+        val summary = current.joinToString("\n") { ag ->
+            "- ${ag.name} (${ag.status.label}, ${(ag.progress * 100).toInt()}%): ${ag.lastOutput}"
+        }
+        return "Agentes ativos agora (${current.size}):\n$summary\nÚltimos eventos: $recentLogs"
+    }
+
+        fun spawnAgent(
         name: String,
         taskDescription: String,
         termuxCommand: String,
@@ -87,6 +107,9 @@ object AgentCommandCenter {
         val cleanName = name.trim().ifBlank { "Agente Auxiliar" }
         val cleanCmd = termuxCommand.trim()
         val id = "agent_${System.currentTimeMillis()}"
+        val isOneShotUntilSuccess = cleanCmd.startsWith("3d:", ignoreCase = true) ||
+            cleanCmd.startsWith("img:", ignoreCase = true) ||
+            cleanCmd.startsWith("ai:", ignoreCase = true)
 
         val worker = WorkerAgent(
             id = id,
@@ -96,42 +119,47 @@ object AgentCommandCenter {
             intervalSeconds = intervalSeconds,
             status = AgentStatus.EXECUTING,
             progress = 0.25f,
-            lastOutput = "Inicializando tarefa..."
+            lastOutput = "Inicializando missão..."
         )
 
         _agents.value = _agents.value + worker
-        addLog("INFO", "Giovanna: Agente '$cleanName' inicializado")
+        addLog("INFO", "Giovanna: Agente '$cleanName' iniciado")
         if (autoOpenPanel) {
             _isPanelVisible.value = true
         }
 
         val job = CoroutineScope(Dispatchers.IO).launch {
             while (true) {
-                updateAgent(id, AgentStatus.EXECUTING, 0.65f, "Executando: $cleanCmd")
-                val result = executeCommand(cleanCmd)
+                updateAgent(id, AgentStatus.EXECUTING, 0.65f, "Processando: $cleanCmd")
+                val result = executeAction(cleanCmd)
                 if (result.first) {
                     _tasksCount.value += 1
-                    val shortOut = result.second.replace("\n", " ").take(70).ifBlank { "Concluído" }
-                    updateAgent(id, AgentStatus.ANALYZING, 0.90f, shortOut)
+                    val shortOut = result.second.replace("\n", " ").take(80).ifBlank { "Concluído" }
+                    updateAgent(id, AgentStatus.ANALYZING, 1.0f, shortOut)
                     addLog("OK", "$cleanName: $shortOut")
+
+                    if (intervalSeconds <= 0 || isOneShotUntilSuccess) {
+                        appCtx?.let { ctx ->
+                            GiovannaSpeaker.speak(ctx, "Eduardo, o agente $cleanName concluiu a missão!")
+                        }
+                        delay(2500L)
+                        removeAgentInternal(id)
+                        break
+                    }
                 } else {
                     _errorsCount.value += 1
-                    updateAgent(id, AgentStatus.ERROR, 1.0f, result.second.take(70))
-                    addLog("ERRO", "$cleanName: ${result.second.take(60)}")
+                    val shortErr = result.second.replace("\n", " ").take(80)
+                    updateAgent(id, AgentStatus.ERROR, 0.50f, shortErr)
+                    addLog("ERRO", "$cleanName: $shortErr")
                 }
 
-                if (intervalSeconds <= 0) {
-                    delay(2000L)
-                    removeAgentInternal(id)
-                    break
-                } else {
-                    updateAgent(id, AgentStatus.WAITING, 0.40f, "Aguardando próximo ciclo (${intervalSeconds}s)...")
-                    delay(intervalSeconds * 1000L)
-                }
+                val waitSec = if (intervalSeconds > 0) intervalSeconds else 20
+                updateAgent(id, AgentStatus.WAITING, 0.40f, "Aguardando (${waitSec}s) | Último: ${result.second.take(40)}")
+                delay(waitSec * 1000L)
             }
         }
         jobs[id] = job
-        return "Agente '$cleanName' criado e rodando em segundo plano. O painel só será aberto se o usuário pedir."
+        return "Agente '$cleanName' criado e trabalhando em segundo plano. Painel permanece oculto até o usuário pedir."
     }
 
     fun stopAgent(nameOrId: String): String {
@@ -164,11 +192,38 @@ object AgentCommandCenter {
 
     private fun addLog(level: String, message: String) {
         val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-        _logs.value = (listOf(LogEntry(time, level, message)) + _logs.value).take(15)
+        _logs.value = (listOf(LogEntry(time, level, message)) + _logs.value).take(20)
     }
 
-    private fun executeCommand(cmd: String): Pair<Boolean, String> {
+    private fun executeAction(cmd: String): Pair<Boolean, String> {
         if (cmd.isBlank()) return true to "Monitoramento ativo"
+
+        if (cmd.startsWith("3d:", ignoreCase = true)) {
+            val prompt3d = cmd.substring(3).trim()
+            val out = GiovannaConnectors.generate3dModel(prompt3d, allowFallback = false)
+            val ok = out.contains("sucesso", ignoreCase = true) || out.contains("gerado usando", ignoreCase = true)
+            return ok to out
+        }
+
+        if (cmd.startsWith("img:", ignoreCase = true)) {
+            val promptImg = cmd.substring(4).trim()
+            val out = GiovannaConnectors.generateImageAsset(promptImg, allowFallback = false)
+            val ok = out.contains("salva em", ignoreCase = true)
+            return ok to out
+        }
+
+        if (cmd.startsWith("ai:", ignoreCase = true)) {
+            val promptAi = cmd.substring(3).trim()
+            val out = GiovannaConnectors.consultSpecialistAi(promptAi, "", allowFallback = false)
+            val ok = out.startsWith("[Gerado por:")
+            return ok to out
+        }
+
+        if (cmd.startsWith("web:", ignoreCase = true)) {
+            val query = cmd.substring(4).trim()
+            return searchWebQuick(query)
+        }
+
         return try {
             val clean = if (cmd.startsWith("!")) cmd.substring(1).trim() else cmd
             val payload = JSONObject().apply { put("comando", "!$clean") }
@@ -189,6 +244,28 @@ object AgentCommandCenter {
             }
         } catch (e: Exception) {
             false to "Termux offline (127.0.0.1:8080)"
+        }
+    }
+
+    private fun searchWebQuick(query: String): Pair<Boolean, String> {
+        return try {
+            val encoded = URLEncoder.encode(query, "UTF-8")
+            val url = "https://" + "https://duckduckgo.com"
+            val req = Request.Builder()
+                .url(url)
+                .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val html = resp.body?.string().orEmpty()
+                val first = Regex("""class="result__snippet"[^>]*>(.*?)</a>""", RegexOption.DOT_MATCHES_ALL)
+                    .find(html)?.groupValues?.get(1)
+                    ?.replace(Regex("<[^>]+>"), "")
+                    ?.replace(Regex("\\s+"), " ")
+                    ?.trim()
+                if (!first.isNullOrBlank()) true to first else false to "Sem novos resultados"
+            }
+        } catch (e: Exception) {
+            false to "Erro web: ${e.message}"
         }
     }
 }
