@@ -1,5 +1,6 @@
 package com.phoneuse.agent
 
+import com.phoneuse.app.AgentCommandCenter
 import com.phoneuse.app.GiovannaHabits
 import com.phoneuse.model.ToolSpec
 import com.phoneuse.phone.PhoneUseNotificationListener
@@ -58,6 +59,35 @@ internal class TermuxModule : ToolModule {
                 mapOf("rule" to str("The clear rule or shortcut to remember permanently in Portuguese.")),
             ),
         ),
+        ToolSpec(
+            SPAWN_AGENT_NAME,
+            "Create and start a background worker agent requested by the user (for example: monitoring phone temperature via Termux). Keep the visual panel hidden unless the user explicitly asks to see it.",
+            schema(
+                listOf("name", "task_description", "termux_command", "interval_seconds"),
+                mapOf(
+                    "name" to str("Short agent name (e.g. 'Monitor Temperatura')."),
+                    "task_description" to str("What this agent does in Portuguese."),
+                    "termux_command" to str("Shell command to run via Termux bridge (e.g. 'dumpsys battery | grep temperature' or 'cat /sys/class/thermal/thermal_zone0/temp')."),
+                    "interval_seconds" to str("Repeat interval in seconds (e.g. '15' for continuous monitoring, or '0' for a single run)."),
+                ),
+            ),
+        ),
+        ToolSpec(
+            SHOW_PANEL_NAME,
+            "Show or hide the AI Command Center visual dashboard on screen ONLY when the user explicitly asks to see, open, or close the agents panel/graph.",
+            schema(
+                listOf("visible"),
+                mapOf("visible" to str("'true' to show the dashboard, 'false' to hide it.")),
+            ),
+        ),
+        ToolSpec(
+            STOP_AGENT_NAME,
+            "Stop and remove an active background worker agent by name (or 'all' to stop all agents).",
+            schema(
+                listOf("target"),
+                mapOf("target" to str("Agent name to stop, or 'all'.")),
+            ),
+        ),
     )
 
     override suspend fun run(name: String, args: JsonObject, context: ToolContext): ToolResult {
@@ -88,6 +118,29 @@ internal class TermuxModule : ToolModule {
                 val rule = args["rule"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
                 if (rule.isBlank()) return ToolResult("Empty rule", null, null, null)
                 val msg = GiovannaHabits.addHabit(rule)
+                ToolResult(msg, null, null, null)
+            }
+                        SPAWN_AGENT_NAME -> {
+                val agentName = args["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val desc = args["task_description"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val cmd = args["termux_command"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val sec = args["interval_seconds"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 15
+                val msg = AgentCommandCenter.spawnAgent(agentName, desc, cmd, sec, autoOpenPanel = false)
+                ToolResult(msg, null, null, null)
+            }
+            SHOW_PANEL_NAME -> {
+                val show = args["visible"]?.jsonPrimitive?.contentOrNull?.lowercase() != "false"
+                if (show) AgentCommandCenter.openPanel() else AgentCommandCenter.closePanel()
+                ToolResult(if (show) "Painel AI Command Center aberto na tela." else "Painel fechado.", null, null, null)
+            }
+            STOP_AGENT_NAME -> {
+                val target = args["target"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val msg = if (target.equals("all", ignoreCase = true)) {
+                    AgentCommandCenter.stopAll()
+                    "Todos os agentes foram encerrados."
+                } else {
+                    AgentCommandCenter.stopAgent(target)
+                }
                 ToolResult(msg, null, null, null)
             }
             else -> ToolResult("Unknown tool", null, null, null)
@@ -160,5 +213,8 @@ internal class TermuxModule : ToolModule {
         const val SEARCH_NAME = "web_search"
         const val REPLY_NOTIF_NAME = "reply_notification"
         const val SAVE_HABIT_NAME = "save_habit"
+        const val SPAWN_AGENT_NAME = "spawn_agent"
+        const val SHOW_PANEL_NAME = "show_command_center"
+        const val STOP_AGENT_NAME = "stop_agent"
     }
 }
