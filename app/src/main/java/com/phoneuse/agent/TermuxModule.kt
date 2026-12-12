@@ -1,6 +1,7 @@
 package com.phoneuse.agent
 
 import com.phoneuse.app.AgentCommandCenter
+import com.phoneuse.app.GiovannaConnectors
 import com.phoneuse.app.GiovannaHabits
 import com.phoneuse.model.ToolSpec
 import com.phoneuse.phone.PhoneUseNotificationListener
@@ -67,7 +68,7 @@ internal class TermuxModule : ToolModule {
                 mapOf(
                     "name" to str("Short agent name (e.g. 'Monitor Temperatura')."),
                     "task_description" to str("What this agent does in Portuguese."),
-                    "termux_command" to str("Shell command to run via Termux bridge (e.g. 'dumpsys battery | grep temperature' or 'cat /sys/class/thermal/thermal_zone0/temp')."),
+                    "termux_command" to str("Shell command to run via Termux bridge (e.g. 'dumpsys battery | grep temperature')."),
                     "interval_seconds" to str("Repeat interval in seconds (e.g. '15' for continuous monitoring, or '0' for a single run)."),
                 ),
             ),
@@ -86,6 +87,40 @@ internal class TermuxModule : ToolModule {
             schema(
                 listOf("target"),
                 mapOf("target" to str("Agent name to stop, or 'all'.")),
+            ),
+        ),
+        ToolSpec(
+            GEN_3D_NAME,
+            "Generate a 3D model (.GLB) using the user's enabled 3D AI connectors and open an interactive 3D preview on screen for the user to inspect and approve. NEVER skip to a backup AI without asking the user first (keep allow_fallback='false' until the user explicitly approves skipping). ALWAYS tell the user naturally which AI generated the model.",
+            schema(
+                listOf("description"),
+                mapOf(
+                    "description" to str("Detailed 3D object description in English (e.g. 'futuristic samurai helmet, clean mesh')."),
+                    "allow_fallback" to str("'true' ONLY if the user already authorized skipping to the next 3D AI after the primary failed; otherwise 'false'."),
+                ),
+            ),
+        ),
+        ToolSpec(
+            SPECIALIST_AI_NAME,
+            "Consult one of the user's enabled specialist text/code AI connectors. NEVER skip to a backup AI without asking the user first (keep allow_fallback='false' until the user explicitly approves skipping). ALWAYS speak naturally telling the user which AI provided the answer.",
+            schema(
+                listOf("prompt"),
+                mapOf(
+                    "prompt" to str("The question or coding task for the specialist AI."),
+                    "preferred_ai" to str("Optional AI name or model requested by the user."),
+                    "allow_fallback" to str("'true' ONLY if the user already authorized skipping to the next AI; otherwise 'false'."),
+                ),
+            ),
+        ),
+        ToolSpec(
+            GEN_IMAGE_NAME,
+            "Generate an image or 3D texture using the enabled Image AI connector and save to Downloads. Keep allow_fallback='false' unless the user explicitly approves trying the backup engine. ALWAYS tell the user naturally which AI generated it.",
+            schema(
+                listOf("prompt"),
+                mapOf(
+                    "prompt" to str("Detailed visual description in English."),
+                    "allow_fallback" to str("'true' ONLY if the user authorized skipping to the backup engine; otherwise 'false'."),
+                ),
             ),
         ),
     )
@@ -120,6 +155,7 @@ internal class TermuxModule : ToolModule {
                 val msg = GiovannaHabits.addHabit(rule)
                 ToolResult(msg, null, null, null)
             }
+
                         SPAWN_AGENT_NAME -> {
                 val agentName = args["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
                 val desc = args["task_description"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
@@ -142,6 +178,34 @@ internal class TermuxModule : ToolModule {
                     AgentCommandCenter.stopAgent(target)
                 }
                 ToolResult(msg, null, null, null)
+            }
+            GEN_3D_NAME -> {
+                val desc = args["description"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val allow = args["allow_fallback"]?.jsonPrimitive?.contentOrNull?.lowercase() == "true"
+                if (desc.isBlank()) return ToolResult("Empty 3D description", null, null, null)
+                val out = withContext(Dispatchers.IO) {
+                    GiovannaConnectors.generate3dModel(desc, allow)
+                }
+                ToolResult(out, null, null, null)
+            }
+            SPECIALIST_AI_NAME -> {
+                val prompt = args["prompt"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val pref = args["preferred_ai"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val allow = args["allow_fallback"]?.jsonPrimitive?.contentOrNull?.lowercase() == "true"
+                if (prompt.isBlank()) return ToolResult("Empty prompt", null, null, null)
+                val out = withContext(Dispatchers.IO) {
+                    GiovannaConnectors.consultSpecialistAi(prompt, pref, allow)
+                }
+                ToolResult(out, null, null, null)
+            }
+            GEN_IMAGE_NAME -> {
+                val prompt = args["prompt"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val allow = args["allow_fallback"]?.jsonPrimitive?.contentOrNull?.lowercase() == "true"
+                if (prompt.isBlank()) return ToolResult("Empty image prompt", null, null, null)
+                val out = withContext(Dispatchers.IO) {
+                    GiovannaConnectors.generateImageAsset(prompt, allow)
+                }
+                ToolResult(out, null, null, null)
             }
             else -> ToolResult("Unknown tool", null, null, null)
         }
@@ -216,5 +280,8 @@ internal class TermuxModule : ToolModule {
         const val SPAWN_AGENT_NAME = "spawn_agent"
         const val SHOW_PANEL_NAME = "show_command_center"
         const val STOP_AGENT_NAME = "stop_agent"
+        const val GEN_3D_NAME = "generate_3d_model"
+        const val SPECIALIST_AI_NAME = "consult_specialist_ai"
+        const val GEN_IMAGE_NAME = "generate_image_asset"
     }
 }
