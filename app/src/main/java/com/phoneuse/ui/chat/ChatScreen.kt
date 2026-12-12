@@ -517,12 +517,166 @@ fun ChatScreen(
                     }
                 )
             }
-            
+                        val panelVisible by com.phoneuse.app.AgentCommandCenter.isPanelVisible.collectAsState()
+            val activeAgents by com.phoneuse.app.AgentCommandCenter.agents.collectAsState()
+
+            FloatingActionButton(
+                onClick = { com.phoneuse.app.AgentCommandCenter.togglePanel() },
+                modifier = Modifier.padding(start = 8.dp)
+            ) {
+                Text(
+                    text = if (activeAgents.isEmpty()) "Central" else "Central (${activeAgents.size})",
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+            }
+         
             }
             
-        
+          
+        if (panelVisible) {
+            val agentsList by com.phoneuse.app.AgentCommandCenter.agents.collectAsState()
+            val logsList by com.phoneuse.app.AgentCommandCenter.logs.collectAsState()
+            val totalTasks by com.phoneuse.app.AgentCommandCenter.tasksCount.collectAsState()
+            val totalErrors by com.phoneuse.app.AgentCommandCenter.errorsCount.collectAsState()
+            val successRate = if (totalTasks + totalErrors == 0) 100 else (totalTasks * 100) / (totalTasks + totalErrors)
 
- 
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(androidx.compose.ui.graphics.Color(0xFF101622))
+                    .padding(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "AI Command Center - Giovanna Chief",
+                        color = androidx.compose.ui.graphics.Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    androidx.compose.material3.TextButton(
+                        onClick = { com.phoneuse.app.AgentCommandCenter.closePanel() }
+                    ) {
+                        Text("Fechar", color = androidx.compose.ui.graphics.Color(0xFF94A3B8))
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        Triple("${agentsList.size}", "Online", androidx.compose.ui.graphics.Color(0xFF22C55E)),
+                        Triple("$totalTasks", "Tarefas", androidx.compose.ui.graphics.Color(0xFF38BDF8)),
+                        Triple("$successRate%", "Sucesso", androidx.compose.ui.graphics.Color(0xFFA855F7)),
+                        Triple("$totalErrors", "Erros", androidx.compose.ui.graphics.Color(0xFFEF4444))
+                    ).forEach { (num, label, accent) ->
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(androidx.compose.ui.graphics.Color(0xFF1E293B))
+                                .padding(8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(num, color = accent, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Text(label, color = androidx.compose.ui.graphics.Color(0xFF94A3B8), fontSize = 11.sp)
+                        }
+                    }
+                }
+
+                if (agentsList.isEmpty()) {
+                    Text(
+                        text = "Nenhum agente em execução. Peça para a Giovanna criar um!",
+                        color = androidx.compose.ui.graphics.Color(0xFF94A3B8),
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(vertical = 6.dp)
+                    )
+                } else {
+                    agentsList.forEach { ag ->
+                        val statusColor = when (ag.status) {
+                            com.phoneuse.app.AgentCommandCenter.AgentStatus.EXECUTING -> androidx.compose.ui.graphics.Color(0xFF22C55E)
+                            com.phoneuse.app.AgentCommandCenter.AgentStatus.ANALYZING -> androidx.compose.ui.graphics.Color(0xFF38BDF8)
+                            com.phoneuse.app.AgentCommandCenter.AgentStatus.WAITING -> androidx.compose.ui.graphics.Color(0xFFF59E0B)
+                            com.phoneuse.app.AgentCommandCenter.AgentStatus.ERROR -> androidx.compose.ui.graphics.Color(0xFFEF4444)
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(androidx.compose.ui.graphics.Color(0xFF1E293B))
+                                .padding(10.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = ag.name,
+                                    color = androidx.compose.ui.graphics.Color.White,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "● ${ag.status.label}",
+                                    color = statusColor,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Parar",
+                                    color = androidx.compose.ui.graphics.Color(0xFFEF4444),
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.clickable {
+                                        com.phoneuse.app.AgentCommandCenter.stopAgent(ag.id)
+                                    }
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            androidx.compose.material3.LinearProgressIndicator(
+                                progress = { ag.progress },
+                                modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(4.dp)),
+                                color = statusColor,
+                                trackColor = androidx.compose.ui.graphics.Color(0xFF334155)
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = ag.lastOutput,
+                                color = androidx.compose.ui.graphics.Color(0xFFCBD5E1),
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                if (logsList.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "LOG DE EVENTOS AO VIVO",
+                        color = androidx.compose.ui.graphics.Color(0xFF64748B),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    logsList.take(3).forEach { log ->
+                        Text(
+                            text = "${log.time} [${log.level}] ${log.message}",
+                            color = androidx.compose.ui.graphics.Color(0xFF94A3B8),
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+        
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (home) {
