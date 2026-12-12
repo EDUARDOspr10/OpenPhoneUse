@@ -62,16 +62,21 @@ internal class TermuxModule : ToolModule {
         ),
         ToolSpec(
             SPAWN_AGENT_NAME,
-            "Create and start a background worker agent requested by the user (for example: monitoring phone temperature via Termux). Keep the visual panel hidden unless the user explicitly asks to see it.",
+            "Create and start a powerful background worker agent. Prefix 'termux_command' with: '3d:<english prompt>' (auto-retries 3D queue until GPU is ready and opens preview), 'img:<english prompt>' (generates image/texture), 'web:<query>' (monitors web info), 'ai:<prompt>' (consults specialist AI), or '!<shell command>' (Termux/rish). Keep visual panel hidden unless user asks.",
             schema(
                 listOf("name", "task_description", "termux_command", "interval_seconds"),
                 mapOf(
-                    "name" to str("Short agent name (e.g. 'Monitor Temperatura')."),
+                    "name" to str("Short agent name (e.g. 'Fila 3D Espada' or 'Monitor Temperatura')."),
                     "task_description" to str("What this agent does in Portuguese."),
-                    "termux_command" to str("Shell command to run via Termux bridge (e.g. 'dumpsys battery | grep temperature')."),
-                    "interval_seconds" to str("Repeat interval in seconds (e.g. '15' for continuous monitoring, or '0' for a single run)."),
+                    "termux_command" to str("Action command prefixed with '3d:', 'img:', 'web:', 'ai:', or '!'."),
+                    "interval_seconds" to str("Repeat interval in seconds (e.g. '20' for queue/monitoring, or '0' for single run)."),
                 ),
             ),
+        ),
+        ToolSpec(
+            INSPECT_AGENTS_NAME,
+            "Check in real time what all active background agents are currently doing, their progress, and latest logs when the user asks for a status update.",
+            schema(emptyList(), emptyMap()),
         ),
         ToolSpec(
             SHOW_PANEL_NAME,
@@ -163,6 +168,9 @@ internal class TermuxModule : ToolModule {
                 val sec = args["interval_seconds"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 15
                 val msg = AgentCommandCenter.spawnAgent(agentName, desc, cmd, sec, autoOpenPanel = false)
                 ToolResult(msg, null, null, null)
+            }
+            INSPECT_AGENTS_NAME -> {
+                ToolResult(AgentCommandCenter.getLiveStatusReport(), null, null, null)
             }
             SHOW_PANEL_NAME -> {
                 val show = args["visible"]?.jsonPrimitive?.contentOrNull?.lowercase() != "false"
@@ -278,6 +286,7 @@ internal class TermuxModule : ToolModule {
         const val REPLY_NOTIF_NAME = "reply_notification"
         const val SAVE_HABIT_NAME = "save_habit"
         const val SPAWN_AGENT_NAME = "spawn_agent"
+        const val INSPECT_AGENTS_NAME = "inspect_agents"
         const val SHOW_PANEL_NAME = "show_command_center"
         const val STOP_AGENT_NAME = "stop_agent"
         const val GEN_3D_NAME = "generate_3d_model"
