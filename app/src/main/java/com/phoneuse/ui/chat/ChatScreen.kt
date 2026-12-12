@@ -140,6 +140,7 @@ fun ChatScreen(
 
     val context = LocalContext.current
     LaunchedEffect(Unit) { com.phoneuse.app.GiovannaHabits.init(context) }
+    LaunchedEffect(Unit) { com.phoneuse.app.GiovannaConnectors.init(context) }
     val scope = rememberCoroutineScope()
     val store = remember { AttachmentStore(context) }
     var attachOpen by paneState::attachOpen
@@ -529,7 +530,253 @@ fun ChatScreen(
                     modifier = Modifier.padding(horizontal = 12.dp)
                 )
             }
-         
+                   var showConnectorsDialog by remember { mutableStateOf(false) }
+            val preview3d by com.phoneuse.app.GiovannaConnectors.active3dPreview.collectAsState()
+
+            FloatingActionButton(
+                onClick = { showConnectorsDialog = true },
+                modifier = Modifier.padding(start = 8.dp)
+            ) {
+                Text(
+                    text = "Conectores",
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+            }
+
+            if (showConnectorsDialog) {
+                var connList by remember {
+                    mutableStateOf(com.phoneuse.app.GiovannaConnectors.getConnectors(context))
+                }
+                var editingId by remember { mutableStateOf<String?>(null) }
+                var editKeyText by remember { mutableStateOf("") }
+                var editModelText by remember { mutableStateOf("") }
+
+                var newName by remember { mutableStateOf("") }
+                var newCat by remember { mutableStateOf("TEXT") }
+                var newUrl by remember { mutableStateOf("https://openrouter.ai") }
+                var newModel by remember { mutableStateOf("") }
+                var newKey by remember { mutableStateOf("") }
+
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { showConnectorsDialog = false },
+                    title = { Text("Conectores de IAs (MCP)") },
+                    text = {
+                        Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                            Text(
+                                text = "Escolha quais IAs conectar e configure suas chaves:",
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(bottom = 8.dp)
+                            )
+                            connList.forEach { item ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(androidx.compose.ui.graphics.Color(0xFF1E293B))
+                                        .padding(8.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        androidx.compose.material3.Checkbox(
+                                            checked = item.enabled,
+                                            onCheckedChange = { checked ->
+                                                com.phoneuse.app.GiovannaConnectors.toggleConnector(context, item.id, checked)
+                                                connList = com.phoneuse.app.GiovannaConnectors.getConnectors(context)
+                                            }
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(item.name, color = androidx.compose.ui.graphics.Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                            Text("Tipo: ${item.category} | Chave: ${if (item.apiKey.isBlank()) "Não configurada" else "Salva ✓"}", color = androidx.compose.ui.graphics.Color(0xFF94A3B8), fontSize = 11.sp)
+                                        }
+                                        androidx.compose.material3.TextButton(
+                                            onClick = {
+                                                if (editingId == item.id) {
+                                                    editingId = null
+                                                } else {
+                                                    editingId = item.id
+                                                    editKeyText = item.apiKey
+                                                    editModelText = item.modelId
+                                                }
+                                            }
+                                        ) { Text("Chave", fontSize = 12.sp) }
+                                        if (!item.id.startsWith("builtin_")) {
+                                            androidx.compose.material3.TextButton(
+                                                onClick = {
+                                                    com.phoneuse.app.GiovannaConnectors.removeConnector(context, item.id)
+                                                    connList = com.phoneuse.app.GiovannaConnectors.getConnectors(context)
+                                                }
+                                            ) { Text("X", fontSize = 12.sp) }
+                                        }
+                                    }
+
+                                    if (editingId == item.id) {
+                                        Spacer(Modifier.height(4.dp))
+                                        androidx.compose.material3.OutlinedTextField(
+                                            value = editKeyText,
+                                            onValueChange = { editKeyText = it },
+                                            label = { Text("API Key (${item.name})") },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            singleLine = true
+                                        )
+                                        if (item.category == "TEXT") {
+                                            Spacer(Modifier.height(4.dp))
+                                            androidx.compose.material3.OutlinedTextField(
+                                                value = editModelText,
+                                                onValueChange = { editModelText = it },
+                                                label = { Text("Modelo (ex: deepseek/deepseek-r1:free)") },
+                                                modifier = Modifier.fillMaxWidth(),
+                                                singleLine = true
+                                            )
+                                        }
+                                        androidx.compose.material3.TextButton(
+                                            onClick = {
+                                                com.phoneuse.app.GiovannaConnectors.updateApiKey(context, item.id, editKeyText, editModelText)
+                                                connList = com.phoneuse.app.GiovannaConnectors.getConnectors(context)
+                                                editingId = null
+                                                Toast.makeText(context, "Chave salva!", Toast.LENGTH_SHORT).show()
+                                            }
+                                        ) { Text("Salvar Chave") }
+                                    }
+                                }
+                            }
+                                                        Spacer(Modifier.height(12.dp))
+                            Text("+ Adicionar Nova IA na Hora:", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Spacer(Modifier.height(4.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf("TEXT" to "Texto/Código", "3D" to "3D", "IMAGE" to "Imagem").forEach { (cat, label) ->
+                                    androidx.compose.material3.FilterChip(
+                                        selected = newCat == cat,
+                                        onClick = {
+                                            newCat = cat
+                                            newUrl = when (cat) {
+                                                "3D" -> "https://tripo3d.ai"
+                                                "IMAGE" -> "https://pollinations.ai"
+                                                else -> "https://openrouter.ai"
+                                            }
+                                        },
+                                        label = { Text(label, fontSize = 11.sp) }
+                                    )
+                                }
+                            }
+                            androidx.compose.material3.OutlinedTextField(
+                                value = newName,
+                                onValueChange = { newName = it },
+                                label = { Text("Nome da IA (ex: Groq, Meshy, Qwen)") },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            androidx.compose.material3.OutlinedTextField(
+                                value = newUrl,
+                                onValueChange = { newUrl = it },
+                                label = { Text("URL da API") },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            androidx.compose.material3.OutlinedTextField(
+                                value = newModel,
+                                onValueChange = { newModel = it },
+                                label = { Text("ID do Modelo (ex: llama-3.3-70b-versatile)") },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            androidx.compose.material3.OutlinedTextField(
+                                value = newKey,
+                                onValueChange = { newKey = it },
+                                label = { Text("Sua API Key") },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                if (newName.isNotBlank() && newKey.isNotBlank()) {
+                                    com.phoneuse.app.GiovannaConnectors.addConnector(context, newName, newCat, newUrl, newModel, newKey)
+                                    connList = com.phoneuse.app.GiovannaConnectors.getConnectors(context)
+                                    newName = ""
+                                    newModel = ""
+                                    newKey = ""
+                                    Toast.makeText(context, "Nova IA conectada!", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    showConnectorsDialog = false
+                                }
+                            }
+                        ) {
+                            Text(if (newName.isNotBlank() && newKey.isNotBlank()) "Conectar IA" else "Concluir")
+                        }
+                    },
+                    dismissButton = {
+                        androidx.compose.material3.TextButton(
+                            onClick = { showConnectorsDialog = false }
+                        ) { Text("Fechar") }
+                    }
+                )
+            }
+
+            preview3d?.let { model ->
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { com.phoneuse.app.GiovannaConnectors.closePreview(deleteTemp = true) },
+                    title = {
+                        Column {
+                            Text("Prévia 3D Interativa")
+                            Text("Modelado por: ${model.sourceAi}", fontSize = 12.sp)
+                        }
+                    },
+                    text = {
+                        Column {
+                            androidx.compose.ui.viewinterop.AndroidView(
+                                factory = { ctx ->
+                                    android.webkit.WebView(ctx).apply {
+                                        settings.javaScriptEnabled = true
+                                        settings.allowFileAccess = true
+                                        settings.allowFileAccessFromFileURLs = true
+                                        val html = """
+                                            <!DOCTYPE html>
+                                            <html>
+                                            <head>
+                                              <script type="module" src="https://googleapis.com"></script>
+                                              <style>body{margin:0;background:#101622;} model-viewer{width:100%;height:260px;}</style>
+                                            </head>
+                                            <body>
+                                              <model-viewer src="file://${model.tempFilePath}" auto-rotate camera-controls shadow-intensity="1"></model-viewer>
+                                            </body>
+                                            </html>
+                                        """.trimIndent()
+                                        loadDataWithBaseURL("file:///", html, "text/html", "UTF-8", null)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth().height(260.dp)
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text("Gire com o dedo para conferir antes de salvar.", fontSize = 12.sp)
+                        }
+                    },
+                    confirmButton = {
+                        Row {
+                            androidx.compose.material3.TextButton(
+                                onClick = { com.phoneuse.app.GiovannaConnectors.approveAndSavePreview(context, openPrisma = false) }
+                            ) { Text("Aprovar") }
+                            androidx.compose.material3.TextButton(
+                                onClick = { com.phoneuse.app.GiovannaConnectors.approveAndSavePreview(context, openPrisma = true) }
+                            ) { Text("Aprovar + Prisma 3D") }
+                        }
+                    },
+                    dismissButton = {
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                val p = model.prompt
+                                com.phoneuse.app.GiovannaConnectors.closePreview(deleteTemp = true)
+                                vm.startCardPrompt("Não aprovei o modelo anterior ($p). Crie uma nova versão diferente usando generate_3d_model!")
+                            }
+                        ) { Text("Refazer") }
+                    }
+                )
+            }
+            
             }
             
           
