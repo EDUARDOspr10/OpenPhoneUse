@@ -47,7 +47,7 @@ object GeminiLiveSession {
         Toast.makeText(context, "Chamada ao vivo ativa! Pode falar...", Toast.LENGTH_SHORT).show()
         GiovannaSpeaker.speak(context, "Oi Eduardo! Estou aqui com você, pode falar o que precisar.")
 
-        scheduleListen(1800L)
+        scheduleListenAfterSpeech(1200L)
     }
 
     private fun enableBluetoothMic(context: Context) {
@@ -97,12 +97,20 @@ object GeminiLiveSession {
         btScoActive = false
     }
 
-    private fun scheduleListen(delayMs: Long) {
+    private fun scheduleListenAfterSpeech(initialWaitMs: Long) {
         loopJob?.cancel()
         loopJob = CoroutineScope(Dispatchers.Main).launch {
-            delay(delayMs)
-            if (_isConnected.value) {
+            delay(initialWaitMs)
+            // Aguarda a Giovanna terminar de falar completamente antes de reativar o microfone Bluetooth
+            var safetyTicks = 0
+            while (_isConnected.value && GiovannaSpeaker.isSpeaking.value && safetyTicks < 120) {
+                delay(250L)
+                safetyTicks++
+            }
+            delay(350L)
+            if (_isConnected.value && !GiovannaSpeaker.isSpeaking.value) {
                 appContext?.let { enableBluetoothMic(it) }
+                delay(250L)
                 listenOnce()
             }
         }
@@ -110,7 +118,7 @@ object GeminiLiveSession {
 
     private fun listenOnce() {
         val ctx = appContext ?: return
-        if (!_isConnected.value) return
+        if (!_isConnected.value || GiovannaSpeaker.isSpeaking.value) return
 
         try {
             recognizer?.destroy()
@@ -128,7 +136,7 @@ object GeminiLiveSession {
 
                     override fun onError(error: Int) {
                         if (_isConnected.value) {
-                            scheduleListen(800L)
+                            scheduleListenAfterSpeech(700L)
                         }
                     }
 
@@ -138,9 +146,9 @@ object GeminiLiveSession {
                         if (spoken.isNotBlank()) {
                             disableBluetoothMic()
                             commandCallback?.invoke(spoken)
-                            scheduleListen(1200L)
+                            scheduleListenAfterSpeech(2500L)
                         } else if (_isConnected.value) {
-                            scheduleListen(600L)
+                            scheduleListenAfterSpeech(600L)
                         }
                     }
 
@@ -156,7 +164,7 @@ object GeminiLiveSession {
             }
             recognizer?.startListening(intent)
         } catch (_: Exception) {
-            if (_isConnected.value) scheduleListen(1500L)
+            if (_isConnected.value) scheduleListenAfterSpeech(1200L)
         }
     }
 
