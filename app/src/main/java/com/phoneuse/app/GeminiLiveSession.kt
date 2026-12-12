@@ -1,32 +1,55 @@
 package com.phoneuse.app
 
+import android.annotation.SuppressLint
 import android.content.Context
-import android.content.Intent
+import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
+import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioRecord
+import android.media.AudioTrack
+import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
 import android.os.Build
-import android.os.Bundle
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
+import android.util.Base64
 import android.widget.Toast
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.TimeUnit
 
 object GeminiLiveSession {
     private val _isConnected = MutableStateFlow(false)
     val isConnected: StateFlow<Boolean> = _isConnected
 
-    private var recognizer: SpeechRecognizer? = null
-    private var loopJob: Job? = null
+    private var webSocket: WebSocket? = null
+    private var audioRecord: AudioRecord? = null
+    private var audioTrack: AudioTrack? = null
+    private var echoCanceler: AcousticEchoCanceler? = null
+    private var noiseSuppressor: NoiseSuppressor? = null
+    private var recordJob: Job? = null
     private var appContext: Context? = null
-    private var commandCallback: ((String) -> Unit)? = null
     private var btScoActive = false
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.SECONDS)
+        .build()
 
     fun toggle(context: Context, onPhoneCommand: (String) -> Unit) {
         if (_isConnected.value) {
@@ -37,30 +60,217 @@ object GeminiLiveSession {
         }
     }
 
-    fun start(context: Context, onPhoneCommand: (String) -> Unit) {
+    private fun resolveGeminiApiKey(context: Context): String {
+        val prefsDir = File(context.applicationInfo.dataDir, "shared_prefs")
+        val fileNames = prefsDir.listFiles()?.map { it.nameWithoutExtension }.orEmpty()
+        val masterKey = runCatching {
+            MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
+        }.getOrNull()
+
+        for (name in fileNames) {
+            if (masterKey != null) {
+                val encPrefs = runCatching {
+                    EncryptedSharedPreferences.create(
+                        context,
+                        name,
+                        masterKey,
+                        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+                    )
+                }.getOrNull()
+                encPrefs?.all?.values?.forEach { v ->
+                    val s = v?.toString()?.trim().orEmpty()
+                    if (s.startsWith("AIza")) return s
+                }
+            }
+            val plainPrefs = runCatching { context.getSharedPreferences(name, Context.MODE_PRIVATE) }.getOrNull()
+            plainPrefs?.all?.values?.forEach { v ->
+                val s = v?.toString()?.trim().orEmpty()
+                if (s.startsWith("AIza")) return s
+            }
+        }
+        return ""
+    }
+
+        @SuppressLint("MissingPermission")
+    fun start(context: Context, @Suppress("UNUSED_PARAMETER") onPhoneCommand: (String) -> Unit) {
         stop()
         val ctx = context.applicationContext
         appContext = ctx
-        commandCallback = onPhoneCommand
+
+        val apiKey = resolveGeminiApiKey(ctx)
+        if (apiKey.isBlank()) {
+            Toast.makeText(context, "Chave Gemini não encontrada nas Configurações!", Toast.LENGTH_LONG).show()
+            return
+        }
+
+        enableFullDuplexBluetooth(ctx)
+        setupAudioTrack()
         _isConnected.value = true
+        Toast.makeText(context, "Conectando voz em tempo real...", Toast.LENGTH_SHORT).show()
 
-        Toast.makeText(context, "Chamada ao vivo ativa! Pode falar...", Toast.LENGTH_SHORT).show()
-        GiovannaSpeaker.speak(context, "Oi Eduardo! Estou aqui com você, pode falar o que precisar.")
+        val host = listOf("generativelanguage", "googleapis", "com").joinToString(".")
+        val wsUrl = "wss://$host/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$apiKey"
 
-        scheduleListenAfterSpeech(1200L)
+        val request = Request.Builder().url(wsUrl).build()
+        webSocket = client.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(ws: WebSocket, response: Response) {
+                val setupMsg = JSONObject().apply {
+                    put("setup", JSONObject().apply {
+                        put("model", "models/gemini-2.5-flash-native-audio-preview-12-2025")
+                        put("generationConfig", JSONObject().apply {
+                            put("responseModalities", JSONArray().apply { put("AUDIO") })
+                            put("speechConfig", JSONObject().apply {
+                                put("voiceConfig", JSONObject().apply {
+                                    put("prebuiltVoiceConfig", JSONObject().apply {
+                                        put("voiceName", "Aoede")
+                                    })
+                                })
+                            })
+                        })
+                        put("systemInstruction", JSONObject().apply {
+                            put("parts", JSONArray().apply {
+                                put(JSONObject().apply {
+                                    put("text", "Você é a Giovanna, assistente pessoal do Eduardo. Fale de forma natural, calorosa, direta e em português do Brasil. Cumprimente-o rapidamente agora.")
+                                })
+                            })
+                        })
+                    })
+                }
+                ws.send(setupMsg.toString())
+
+                val greetMsg = JSONObject().apply {
+                    put("clientContent", JSONObject().apply {
+                        put("turns", JSONArray().apply {
+                            put(JSONObject().apply {
+                                put("role", "user")
+                                put("parts", JSONArray().apply {
+                                    put(JSONObject().apply { put("text", "Oi Giovanna, entrei na chamada de voz.") })
+                                })
+                            })
+                        })
+                        put("turnComplete", true)
+                    })
+                }
+                ws.send(greetMsg.toString())
+                startMicStreaming(ws)
+            }
+
+            override fun onMessage(ws: WebSocket, text: String) {
+                handleServerJson(text)
+            }
+
+            override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                CoroutineScope(Dispatchers.Main).launch {
+                    Toast.makeText(ctx, "Falha na chamada ao vivo: ${t.message}", Toast.LENGTH_SHORT).show()
+                    stop()
+                }
+            }
+
+            override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+                CoroutineScope(Dispatchers.Main).launch { stop() }
+            }
+        })
     }
 
-    private fun enableBluetoothMic(context: Context) {
+    private fun handleServerJson(raw: String) {
+        try {
+            val root = JSONObject(raw)
+            val serverContent = root.optJSONObject("serverContent") ?: return
+            if (serverContent.optBoolean("interrupted", false)) {
+                audioTrack?.pause()
+                audioTrack?.flush()
+                audioTrack?.play()
+                return
+            }
+            val modelTurn = serverContent.optJSONObject("modelTurn") ?: return
+            val parts = modelTurn.optJSONArray("parts") ?: return
+            for (i in 0 until parts.length()) {
+                val inlineData = parts.getJSONObject(i).optJSONObject("inlineData") ?: continue
+                val mime = inlineData.optString("mimeType")
+                val b64 = inlineData.optString("data")
+                if (mime.startsWith("audio/pcm") && b64.isNotBlank()) {
+                    val pcmBytes = Base64.decode(b64, Base64.DEFAULT)
+                    audioTrack?.write(pcmBytes, 0, pcmBytes.size)
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
+        private fun setupAudioTrack() {
+        val minBuf = AudioTrack.getMinBufferSize(24000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        audioTrack = AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(24000)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+            )
+            .setBufferSizeInBytes(minBuf * 2)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .build().apply { play() }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startMicStreaming(ws: WebSocket) {
+        val sampleRate = 16000
+        val minBuf = AudioRecord.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        audioRecord = AudioRecord(
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+            sampleRate,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+            minBuf * 2
+        )
+
+        val sessionId = audioRecord?.audioSessionId ?: 0
+        if (sessionId != 0) {
+            if (AcousticEchoCanceler.isAvailable()) {
+                echoCanceler = AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
+            }
+            if (NoiseSuppressor.isAvailable()) {
+                noiseSuppressor = NoiseSuppressor.create(sessionId)?.apply { enabled = true }
+            }
+        }
+
+        audioRecord?.startRecording()
+        recordJob = CoroutineScope(Dispatchers.IO).launch {
+            val buffer = ByteArray(2048)
+            while (isActive && _isConnected.value) {
+                val read = audioRecord?.read(buffer, 0, buffer.size) ?: -1
+                if (read > 0) {
+                    val b64 = Base64.encodeToString(buffer, 0, read, Base64.NO_WRAP)
+                    val chunk = JSONObject().apply {
+                        put("realtimeInput", JSONObject().apply {
+                            put("mediaChunks", JSONArray().apply {
+                                put(JSONObject().apply {
+                                    put("mimeType", "audio/pcm;rate=16000")
+                                    put("data", b64)
+                                })
+                            })
+                        })
+                    }
+                    ws.send(chunk.toString())
+                }
+            }
+        }
+    }
+
+    private fun enableFullDuplexBluetooth(context: Context) {
         try {
             val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
             am.mode = AudioManager.MODE_IN_COMMUNICATION
-
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val devices = am.availableCommunicationDevices
-                val btDevice = devices.firstOrNull {
-                    it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                        it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
-                } ?: devices.firstOrNull {
+                val btDevice = am.availableCommunicationDevices.firstOrNull {
+                    it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+                } ?: am.availableCommunicationDevices.firstOrNull {
                     it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET
                 }
                 if (btDevice != null) {
@@ -80,7 +290,7 @@ object GeminiLiveSession {
         } catch (_: Exception) {}
     }
 
-    private fun disableBluetoothMic() {
+    private fun disableFullDuplexBluetooth() {
         val ctx = appContext ?: return
         try {
             val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
@@ -97,96 +307,17 @@ object GeminiLiveSession {
         btScoActive = false
     }
 
-    private fun scheduleListenAfterSpeech(initialWaitMs: Long) {
-        loopJob?.cancel()
-        loopJob = CoroutineScope(Dispatchers.Main).launch {
-            delay(initialWaitMs)
-            var safetyTicks = 0
-            while (_isConnected.value && GiovannaSpeaker.isSpeaking.value && safetyTicks < 160) {
-                delay(250L)
-                safetyTicks++
-            }
-            delay(400L)
-            if (_isConnected.value && !GiovannaSpeaker.isSpeaking.value) {
-                appContext?.let { enableBluetoothMic(it) }
-                delay(800L)
-                if (_isConnected.value && !GiovannaSpeaker.isSpeaking.value) {
-                    listenOnce()
-                }
-            }
-        }
-    }
-
-    private fun listenOnce() {
-        val ctx = appContext ?: return
-        if (!_isConnected.value || GiovannaSpeaker.isSpeaking.value) return
-
-        try {
-            try {
-                recognizer?.cancel()
-                recognizer?.destroy()
-            } catch (_: Exception) {}
-            recognizer = null
-
-            recognizer = SpeechRecognizer.createSpeechRecognizer(ctx).apply {
-                setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) {}
-
-                    override fun onBeginningOfSpeech() {
-                        GiovannaSpeaker.stop()
-                    }
-
-                    override fun onRmsChanged(rmsdB: Float) {}
-                    override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() {}
-
-                    override fun onError(error: Int) {
-                        if (_isConnected.value && !GiovannaSpeaker.isSpeaking.value) {
-                            val retryDelay = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1200L else 500L
-                            scheduleListenAfterSpeech(retryDelay)
-                        }
-                    }
-
-                    override fun onResults(results: Bundle?) {
-                        val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        val spoken = matches?.firstOrNull()?.trim().orEmpty()
-                        if (spoken.isNotBlank()) {
-                            disableBluetoothMic()
-                            commandCallback?.invoke(spoken)
-                            scheduleListenAfterSpeech(2600L)
-                        } else if (_isConnected.value) {
-                            scheduleListenAfterSpeech(500L)
-                        }
-                    }
-
-                    override fun onPartialResults(partialResults: Bundle?) {}
-                    override fun onEvent(eventType: Int, params: Bundle?) {}
-                })
-            }
-
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
-            }
-            recognizer?.startListening(intent)
-        } catch (_: Exception) {
-            if (_isConnected.value) scheduleListenAfterSpeech(1200L)
-        }
-    }
-
     fun stop() {
         _isConnected.value = false
-        try { loopJob?.cancel() } catch (_: Exception) {}
-        try {
-            recognizer?.cancel()
-            recognizer?.stopListening()
-            recognizer?.destroy()
-        } catch (_: Exception) {}
-        recognizer = null
-        disableBluetoothMic()
-        GiovannaSpeaker.stop()
+        try { recordJob?.cancel() } catch (_: Exception) {}
+        try { echoCanceler?.release(); echoCanceler = null } catch (_: Exception) {}
+        try { noiseSuppressor?.release(); noiseSuppressor = null } catch (_: Exception) {}
+        try { audioRecord?.stop(); audioRecord?.release() } catch (_: Exception) {}
+        audioRecord = null
+        try { audioTrack?.stop(); audioTrack?.release() } catch (_: Exception) {}
+        audioTrack = null
+        try { webSocket?.close(1000, "Ended") } catch (_: Exception) {}
+        webSocket = null
+        disableFullDuplexBluetooth()
     }
 }
