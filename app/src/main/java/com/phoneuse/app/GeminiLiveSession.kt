@@ -2,6 +2,9 @@ package com.phoneuse.app
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -23,6 +26,7 @@ object GeminiLiveSession {
     private var loopJob: Job? = null
     private var appContext: Context? = null
     private var commandCallback: ((String) -> Unit)? = null
+    private var btScoActive = false
 
     fun toggle(context: Context, onPhoneCommand: (String) -> Unit) {
         if (_isConnected.value) {
@@ -35,14 +39,64 @@ object GeminiLiveSession {
 
     fun start(context: Context, onPhoneCommand: (String) -> Unit) {
         stop()
-        appContext = context.applicationContext
+        val ctx = context.applicationContext
+        appContext = ctx
         commandCallback = onPhoneCommand
         _isConnected.value = true
+
+        enableBluetoothMic(ctx)
 
         Toast.makeText(context, "Chamada ao vivo ativa! Pode falar...", Toast.LENGTH_SHORT).show()
         GiovannaSpeaker.speak(context, "Oi Eduardo! Estou aqui com você, pode falar o que precisar.")
 
         scheduleListen(2800L)
+    }
+
+    private fun enableBluetoothMic(context: Context) {
+        try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            am.mode = AudioManager.MODE_IN_COMMUNICATION
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val devices = am.availableCommunicationDevices
+                val btDevice = devices.firstOrNull {
+                    it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                        it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+                } ?: devices.firstOrNull {
+                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET
+                }
+                if (btDevice != null) {
+                    am.setCommunicationDevice(btDevice)
+                    btScoActive = true
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                if (am.isBluetoothScoAvailableOffCall) {
+                    @Suppress("DEPRECATION")
+                    am.startBluetoothSco()
+                    @Suppress("DEPRECATION")
+                    am.isBluetoothScoOn = true
+                    btScoActive = true
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun disableBluetoothMic() {
+        val ctx = appContext ?: return
+        try {
+            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                am.clearCommunicationDevice()
+            } else if (btScoActive) {
+                @Suppress("DEPRECATION")
+                am.isBluetoothScoOn = false
+                @Suppress("DEPRECATION")
+                am.stopBluetoothSco()
+            }
+            am.mode = AudioManager.MODE_NORMAL
+        } catch (_: Exception) {}
+        btScoActive = false
     }
 
     private fun scheduleListen(delayMs: Long) {
@@ -107,6 +161,7 @@ object GeminiLiveSession {
         try { loopJob?.cancel() } catch (_: Exception) {}
         try { recognizer?.stopListening(); recognizer?.destroy() } catch (_: Exception) {}
         recognizer = null
+        disableBluetoothMic()
         GiovannaSpeaker.stop()
     }
 }
