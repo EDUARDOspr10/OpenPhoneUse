@@ -106,6 +106,17 @@ internal class TermuxModule : ToolModule {
             ),
         ),
         ToolSpec(
+            PREVIEW_3D_NAME,
+            "Open the built-in interactive 3D preview dialog inside OpenPhoneUse for ANY .GLB or .OBJ file (e.g. '/sdcard/Download/sword.glb'). ALWAYS use this tool to show 3D previews instead of opening Prisma3D or external apps.",
+            schema(
+                listOf("file_path"),
+                mapOf(
+                    "file_path" to str("Full path to the .glb or .obj file (e.g. '/sdcard/Download/sword.glb')."),
+                    "source_ai" to str("Name of the AI/tool that generated it (e.g. 'Termux + Trimesh')."),
+                ),
+            ),
+        ),
+        ToolSpec(
             SPECIALIST_AI_NAME,
             "Consult one of the user's enabled specialist text/code AI connectors. NEVER skip to a backup AI without asking the user first (keep allow_fallback='false' until the user explicitly approves skipping). ALWAYS speak naturally telling the user which AI provided the answer.",
             schema(
@@ -130,7 +141,7 @@ internal class TermuxModule : ToolModule {
         ),
     )
 
-    override suspend fun run(name: String, args: JsonObject, context: ToolContext): ToolResult {
+        override suspend fun run(name: String, args: JsonObject, context: ToolContext): ToolResult {
         return when (name) {
             NAME -> {
                 val cmd = args["command"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
@@ -160,8 +171,7 @@ internal class TermuxModule : ToolModule {
                 val msg = GiovannaHabits.addHabit(rule)
                 ToolResult(msg, null, null, null)
             }
-
-                        SPAWN_AGENT_NAME -> {
+            SPAWN_AGENT_NAME -> {
                 val agentName = args["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
                 val desc = args["task_description"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
                 val cmd = args["termux_command"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
@@ -195,6 +205,12 @@ internal class TermuxModule : ToolModule {
                     GiovannaConnectors.generate3dModel(desc, allow)
                 }
                 ToolResult(out, null, null, null)
+            }
+            PREVIEW_3D_NAME -> {
+                val path = args["file_path"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                val src = args["source_ai"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { "Termux / Antigravity 3D" }
+                if (path.isBlank()) return ToolResult("Empty file_path", null, null, null)
+                ToolResult(GiovannaConnectors.openLocalPreview(path, src), null, null, null)
             }
             SPECIALIST_AI_NAME -> {
                 val prompt = args["prompt"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
@@ -290,6 +306,7 @@ internal class TermuxModule : ToolModule {
         const val SHOW_PANEL_NAME = "show_command_center"
         const val STOP_AGENT_NAME = "stop_agent"
         const val GEN_3D_NAME = "generate_3d_model"
+        const val PREVIEW_3D_NAME = "preview_3d_file"
         const val SPECIALIST_AI_NAME = "consult_specialist_ai"
         const val GEN_IMAGE_NAME = "generate_image_asset"
     }
