@@ -1,0 +1,395 @@
+package com.phoneuse.app
+
+import android.content.Context
+import android.content.Intent
+import android.os.Environment
+import android.widget.Toast
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+object GiovannaConnectors {
+    private const val PREFS = "giovanna_connectors_v2"
+    private const val KEY_LIST = "connectors_json_list"
+    private const val KEY_INIT = "connectors_initialized_v2"
+
+    data class AiConnector(
+        val id: String,
+        val name: String,
+        val category: String,
+        val endpointUrl: String,
+        val modelId: String,
+        val apiKey: String,
+        val enabled: Boolean
+    )
+
+    data class Model3DPreview(
+        val tempFilePath: String,
+        val fileName: String,
+        val sourceAi: String,
+        val prompt: String
+    )
+
+    private val _active3dPreview = MutableStateFlow<Model3DPreview?>(null)
+    val active3dPreview: StateFlow<Model3DPreview?> = _active3dPreview
+
+    @Volatile
+    private var appCtx: Context? = null
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .build()
+
+    fun init(context: Context) {
+        val ctx = context.applicationContext
+        appCtx = ctx
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (!prefs.getBoolean(KEY_INIT, false)) {
+            val defaults = listOf(
+                AiConnector(
+                    id = "builtin_tripo3d",
+                    name = "Tripo3D AI",
+                    category = "3D",
+                    endpointUrl = "https://tripo3d.ai",
+                    modelId = "text_to_model",
+                    apiKey = "",
+                    enabled = true
+                ),
+                AiConnector(
+                    id = "builtin_openrouter",
+                    name = "OpenRouter (DeepSeek / Llama)",
+                    category = "TEXT",
+                    endpointUrl = "https://openrouter.ai",
+                    modelId = "deepseek/deepseek-r1:free",
+                    apiKey = "",
+                    enabled = true
+                ),
+                AiConnector(
+                    id = "builtin_pollinations",
+                    name = "Pollinations AI (Flux/Turbo)",
+                    category = "IMAGE",
+                    endpointUrl = "https://pollinations.ai",
+                    modelId = "flux",
+                    apiKey = "",
+                    enabled = true
+                )
+            )
+            saveConnectors(ctx, defaults)
+            prefs.edit().putBoolean(KEY_INIT, true).apply()
+        }
+    }
+
+    fun getConnectors(context: Context): List<AiConnector> {
+        val ctx = context.applicationContext
+        appCtx = ctx
+        val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_LIST, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                AiConnector(
+                    id = o.optString("id"),
+                    name = o.optString("name"),
+                    category = o.optString("category", "TEXT"),
+                    endpointUrl = o.optString("endpointUrl"),
+                    modelId = o.optString("modelId"),
+                    apiKey = o.optString("apiKey"),
+                    enabled = o.optBoolean("enabled", true)
+                )
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun saveConnectors(context: Context, list: List<AiConnector>) {
+        val arr = JSONArray()
+        list.forEach { c ->
+            arr.put(JSONObject().apply {
+                put("id", c.id)
+                put("name", c.name)
+                put("category", c.category)
+                put("endpointUrl", c.endpointUrl)
+                put("modelId", c.modelId)
+                put("apiKey", c.apiKey)
+                put("enabled", c.enabled)
+            })
+        }
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_LIST, arr.toString()).apply()
+    }
+
+        fun addConnector(
+        context: Context,
+        name: String,
+        category: String,
+        endpointUrl: String,
+        modelId: String,
+        apiKey: String
+    ) {
+        val current = getConnectors(context).toMutableList()
+        current.add(
+            AiConnector(
+                id = "custom_${System.currentTimeMillis()}",
+                name = name.trim(),
+                category = category.trim().uppercase(),
+                endpointUrl = endpointUrl.trim(),
+                modelId = modelId.trim(),
+                apiKey = apiKey.trim(),
+                enabled = true
+            )
+        )
+        saveConnectors(context, current)
+    }
+
+    fun toggleConnector(context: Context, id: String, enabled: Boolean) {
+        val updated = getConnectors(context).map { if (it.id == id) it.copy(enabled = enabled) else it }
+        saveConnectors(context, updated)
+    }
+
+    fun updateApiKey(context: Context, id: String, newKey: String, newModel: String) {
+        val updated = getConnectors(context).map {
+            if (it.id == id) it.copy(apiKey = newKey.trim(), modelId = newModel.trim()) else it
+        }
+        saveConnectors(context, updated)
+    }
+
+    fun removeConnector(context: Context, id: String) {
+        val updated = getConnectors(context).filterNot { it.id == id }
+        saveConnectors(context, updated)
+    }
+
+    fun closePreview(deleteTemp: Boolean = true) {
+        val current = _active3dPreview.value
+        if (deleteTemp && current != null) {
+            try { File(current.tempFilePath).delete() } catch (_: Exception) {}
+        }
+        _active3dPreview.value = null
+    }
+
+    fun approveAndSavePreview(context: Context, openPrisma: Boolean = false) {
+        val current = _active3dPreview.value ?: return
+        try {
+            val tempFile = File(current.tempFilePath)
+            val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            if (!downloadsDir.exists()) downloadsDir.mkdirs()
+            val finalFile = File(downloadsDir, current.fileName)
+            if (tempFile.exists()) {
+                tempFile.copyTo(finalFile, overwrite = true)
+                tempFile.delete()
+            }
+            _active3dPreview.value = null
+            Toast.makeText(context, "Salvo em Downloads: ${finalFile.name}", Toast.LENGTH_LONG).show()
+
+            if (openPrisma) {
+                val launch = context.packageManager.getLaunchIntentForPackage("com.prisma3D.prisma3D")
+                    ?: context.packageManager.getLaunchIntentForPackage("com.prisma3d.prisma3d")
+                if (launch != null) {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(launch)
+                } else {
+                    Toast.makeText(context, "Prisma 3D não encontrado, mas o arquivo já está em Downloads!", Toast.LENGTH_SHORT).show()
+                }
+            }
+        } catch (e: Exception) {
+            Toast.makeText(context, "Erro ao salvar: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun consultSpecialistAi(prompt: String, preferredNameOrModel: String = ""): String {
+        val ctx = appCtx ?: return "Conectores ainda não inicializados."
+        val activeTextAis = getConnectors(ctx).filter { it.enabled && it.category == "TEXT" }
+        if (activeTextAis.isEmpty()) {
+            return "Nenhum conector de Texto/Código está ativado no menu Conectores."
+        }
+
+        val ordered = if (preferredNameOrModel.isNotBlank()) {
+            val q = preferredNameOrModel.lowercase()
+            val match = activeTextAis.filter {
+                it.name.lowercase().contains(q) || it.modelId.lowercase().contains(q)
+            }
+            (match + activeTextAis).distinctBy { it.id }
+        } else {
+            activeTextAis
+        }
+
+        val failedNotes = mutableListOf<String>()
+        for (conn in ordered) {
+            if (conn.apiKey.isBlank()) {
+                failedNotes.add("${conn.name} (sem chave API configurada)")
+                continue
+            }
+            try {
+                val modelToUse = conn.modelId.ifBlank { "deepseek/deepseek-r1:free" }
+                val bodyJson = JSONObject().apply {
+                    put("model", modelToUse)
+                    put("messages", JSONArray().apply {
+                        put(JSONObject().apply {
+                            put("role", "user")
+                            put("content", prompt)
+                        })
+                    })
+                }
+                val url = conn.endpointUrl.ifBlank { "https://openrouter.ai" }
+                val request = Request.Builder()
+                    .url(url)
+                    .addHeader("Authorization", "Bearer ${conn.apiKey}")
+                    .addHeader("Content-Type", "application/json")
+                    .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
+                    .build()
+
+                client.newCall(request).execute().use { response ->
+                    val raw = response.body?.string().orEmpty()
+                    if (response.isSuccessful) {
+                        val answer = JSONObject(raw)
+                            .getJSONArray("choices")
+                            .getJSONObject(0)
+                            .getJSONObject("message")
+                            .getString("content")
+                            .trim()
+                        val fallbackInfo = if (failedNotes.isNotEmpty()) {
+                            " [Aviso: tentei antes ${failedNotes.joinToString(", ")}, mas usei ${conn.name} ($modelToUse) como alternativa]"
+                        } else {
+                            " [Gerado por: ${conn.name} - modelo $modelToUse]"
+                        }
+                        return "$fallbackInfo\n$answer"
+                    } else {
+                        failedNotes.add("${conn.name} (cota esgotada ou erro HTTP ${response.code})")
+                    }
+                }
+            } catch (e: Exception) {
+                failedNotes.add("${conn.name} (${e.message})")
+            }
+        }
+
+        return "Não consegui resposta em nenhuma IA de texto ativada. Motivos: ${failedNotes.joinToString("; ")}. Peça ao usuário para conferir as chaves no botão 'Conectores'."
+    }
+
+        fun generate3dModel(description: String): String {
+        val ctx = appCtx ?: return "Conectores ainda não inicializados."
+        val active3d = getConnectors(ctx).filter { it.enabled && it.category == "3D" }
+        if (active3d.isEmpty()) {
+            return "Nenhum conector 3D está ativado no menu Conectores."
+        }
+
+        val failedNotes = mutableListOf<String>()
+        for (conn in active3d) {
+            if (conn.apiKey.isBlank()) {
+                failedNotes.add("${conn.name} (sem chave API configurada)")
+                continue
+            }
+            try {
+                val baseUrl = conn.endpointUrl.ifBlank { "https://tripo3d.ai" }.trimEnd('/')
+                val createBody = JSONObject().apply {
+                    put("type", "text_to_model")
+                    put("prompt", description)
+                }
+                val createReq = Request.Builder()
+                    .url(baseUrl)
+                    .addHeader("Authorization", "Bearer ${conn.apiKey}")
+                    .addHeader("Content-Type", "application/json")
+                    .post(createBody.toString().toRequestBody("application/json".toMediaType()))
+                    .build()
+
+                val taskId = client.newCall(createReq).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        failedNotes.add("${conn.name} (créditos esgotados ou erro ${resp.code})")
+                        null
+                    } else {
+                        JSONObject(raw).getJSONObject("data").getString("task_id")
+                    }
+                } ?: continue
+
+                var modelUrl = ""
+                for (attempt in 1..18) {
+                    Thread.sleep(3000L)
+                    val statusReq = Request.Builder()
+                        .url("$baseUrl/$taskId")
+                        .addHeader("Authorization", "Bearer ${conn.apiKey}")
+                        .build()
+                    client.newCall(statusReq).execute().use { sResp ->
+                        val sJson = JSONObject(sResp.body?.string().orEmpty()).getJSONObject("data")
+                        val status = sJson.optString("status")
+                        if (status == "success") {
+                            val output = sJson.optJSONObject("output")
+                            modelUrl = output?.optString("model").orEmpty()
+                                .ifBlank { output?.optString("pbr_model").orEmpty() }
+                        } else if (status == "failed" || status == "cancelled") {
+                            failedNotes.add("${conn.name} (falhou na nuvem)")
+                            break
+                        }
+                    }
+                    if (modelUrl.isNotBlank()) break
+                }
+
+                if (modelUrl.isNotBlank()) {
+                    val tempDir = File(ctx.cacheDir, "3d_previews").apply { mkdirs() }
+                    val safeName = description.lowercase().replace(Regex("[^a-z0-9]+"), "_").take(22).trim('_').ifBlank { "modelo" }
+                    val fileName = "${safeName}_${System.currentTimeMillis() % 10000}.glb"
+                    val tempFile = File(tempDir, fileName)
+
+                    val dlReq = Request.Builder().url(modelUrl).build()
+                    client.newCall(dlReq).execute().use { dlResp ->
+                        tempFile.writeBytes(dlResp.body?.bytes() ?: ByteArray(0))
+                    }
+
+                    _active3dPreview.value = Model3DPreview(
+                        tempFilePath = tempFile.absolutePath,
+                        fileName = fileName,
+                        sourceAi = conn.name,
+                        prompt = description
+                    )
+
+                    val fallbackText = if (failedNotes.isNotEmpty()) {
+                        " (Note: ${failedNotes.joinToString(", ")} falhou antes, então usei ${conn.name})"
+                    } else ""
+                    return "Modelo 3D gerado com sucesso pela IA '${conn.name}'$fallbackText e aberto na prévia 3D interativa na tela para o usuário girar, inspecionar e clicar em Aprovar antes de salvar em Downloads. Fale naturalmente qual IA você usou!"
+                }
+            } catch (e: Exception) {
+                failedNotes.add("${conn.name} (${e.message})")
+            }
+        }
+
+        return "Não foi possível gerar o modelo 3D nos conectores ativos (${failedNotes.joinToString("; ")}). Informe naturalmente ao usuário o motivo e sugira conferir ou adicionar uma chave no botão 'Conectores'."
+    }
+
+    fun generateImageAsset(prompt: String): String {
+        val ctx = appCtx ?: return "Conectores ainda não inicializados."
+        val activeImg = getConnectors(ctx).filter { it.enabled && it.category == "IMAGE" }
+        if (activeImg.isEmpty()) {
+            return "Nenhum conector de Imagem está ativado no menu Conectores."
+        }
+        val engines = listOf("flux", "turbo")
+        for (engine in engines) {
+            try {
+                val encoded = URLEncoder.encode(prompt, "UTF-8")
+                val url = "https://pollinations.ai"
+                val req = Request.Builder().url(url).build()
+                val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                if (!downloadsDir.exists()) downloadsDir.mkdirs()
+                val outFile = File(downloadsDir, "giovanna_art_${System.currentTimeMillis() % 100000}.jpg")
+
+                client.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val bytes = resp.body?.bytes() ?: ByteArray(0)
+                        if (bytes.isNotEmpty()) {
+                            outFile.writeBytes(bytes)
+                            return "Imagem gerada pela IA 'Pollinations AI (motor $engine)' e salva em: ${outFile.absolutePath}. Conte naturalmente ao usuário qual IA gerou."
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+        return "Os motores de imagem estão temporariamente indisponíveis."
+    }
+}
