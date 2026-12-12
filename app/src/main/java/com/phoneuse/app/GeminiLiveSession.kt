@@ -101,17 +101,18 @@ object GeminiLiveSession {
         loopJob?.cancel()
         loopJob = CoroutineScope(Dispatchers.Main).launch {
             delay(initialWaitMs)
-            // Aguarda a Giovanna terminar de falar completamente antes de reativar o microfone Bluetooth
             var safetyTicks = 0
-            while (_isConnected.value && GiovannaSpeaker.isSpeaking.value && safetyTicks < 120) {
+            while (_isConnected.value && GiovannaSpeaker.isSpeaking.value && safetyTicks < 160) {
                 delay(250L)
                 safetyTicks++
             }
-            delay(350L)
+            delay(400L)
             if (_isConnected.value && !GiovannaSpeaker.isSpeaking.value) {
                 appContext?.let { enableBluetoothMic(it) }
-                delay(250L)
-                listenOnce()
+                delay(800L)
+                if (_isConnected.value && !GiovannaSpeaker.isSpeaking.value) {
+                    listenOnce()
+                }
             }
         }
     }
@@ -121,7 +122,12 @@ object GeminiLiveSession {
         if (!_isConnected.value || GiovannaSpeaker.isSpeaking.value) return
 
         try {
-            recognizer?.destroy()
+            try {
+                recognizer?.cancel()
+                recognizer?.destroy()
+            } catch (_: Exception) {}
+            recognizer = null
+
             recognizer = SpeechRecognizer.createSpeechRecognizer(ctx).apply {
                 setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {}
@@ -135,8 +141,9 @@ object GeminiLiveSession {
                     override fun onEndOfSpeech() {}
 
                     override fun onError(error: Int) {
-                        if (_isConnected.value) {
-                            scheduleListenAfterSpeech(700L)
+                        if (_isConnected.value && !GiovannaSpeaker.isSpeaking.value) {
+                            val retryDelay = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1200L else 500L
+                            scheduleListenAfterSpeech(retryDelay)
                         }
                     }
 
@@ -146,9 +153,9 @@ object GeminiLiveSession {
                         if (spoken.isNotBlank()) {
                             disableBluetoothMic()
                             commandCallback?.invoke(spoken)
-                            scheduleListenAfterSpeech(2500L)
+                            scheduleListenAfterSpeech(2600L)
                         } else if (_isConnected.value) {
-                            scheduleListenAfterSpeech(600L)
+                            scheduleListenAfterSpeech(500L)
                         }
                     }
 
@@ -161,6 +168,8 @@ object GeminiLiveSession {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
             }
             recognizer?.startListening(intent)
         } catch (_: Exception) {
@@ -171,7 +180,11 @@ object GeminiLiveSession {
     fun stop() {
         _isConnected.value = false
         try { loopJob?.cancel() } catch (_: Exception) {}
-        try { recognizer?.stopListening(); recognizer?.destroy() } catch (_: Exception) {}
+        try {
+            recognizer?.cancel()
+            recognizer?.stopListening()
+            recognizer?.destroy()
+        } catch (_: Exception) {}
         recognizer = null
         disableBluetoothMic()
         GiovannaSpeaker.stop()
