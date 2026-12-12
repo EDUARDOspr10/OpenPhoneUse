@@ -435,7 +435,7 @@ object GiovannaConnectors {
                 }
 
                 // 3. MOTOR PADRÃO TRIPO3D / REST (tsk_...)
-                else "https://" + "api.tripo3d.ai/v2/openapi/task"
+                val baseUrl = if (conn.endpointUrl.length > 25) conn.endpointUrl.trimEnd('/') else "https://" + "api.tripo3d.ai/v2/openapi/task"
                 val createBody = JSONObject().apply {
                     put("type", "text_to_model")
                     put("prompt", description)
