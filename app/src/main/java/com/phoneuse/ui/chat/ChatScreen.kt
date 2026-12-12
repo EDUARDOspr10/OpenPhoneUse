@@ -533,7 +533,8 @@ fun ChatScreen(
             }
             
           
-        if (panelVisible) {
+            val panelVisibleOuter by com.phoneuse.app.AgentCommandCenter.isPanelVisible.collectAsState()
+        if (panelVisibleOuter) {
             val agentsList by com.phoneuse.app.AgentCommandCenter.agents.collectAsState()
             val logsList by com.phoneuse.app.AgentCommandCenter.logs.collectAsState()
             val totalTasks by com.phoneuse.app.AgentCommandCenter.tasksCount.collectAsState()
