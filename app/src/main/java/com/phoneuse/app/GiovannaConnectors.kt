@@ -88,7 +88,7 @@ object GiovannaConnectors {
         }
     }
 
-    fun getConnectors(context: Context): List<AiConnector> {
+        fun getConnectors(context: Context): List<AiConnector> {
         val ctx = context.applicationContext
         appCtx = ctx
         val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_LIST, null) ?: return emptyList()
@@ -128,7 +128,7 @@ object GiovannaConnectors {
             .edit().putString(KEY_LIST, arr.toString()).apply()
     }
 
-        fun addConnector(
+    fun addConnector(
         context: Context,
         name: String,
         category: String,
@@ -205,7 +205,11 @@ object GiovannaConnectors {
         }
     }
 
-    fun consultSpecialistAi(prompt: String, preferredNameOrModel: String = ""): String {
+        fun consultSpecialistAi(
+        prompt: String,
+        preferredNameOrModel: String = "",
+        allowFallback: Boolean = false
+    ): String {
         val ctx = appCtx ?: return "Conectores ainda não inicializados."
         val activeTextAis = getConnectors(ctx).filter { it.enabled && it.category == "TEXT" }
         if (activeTextAis.isEmpty()) {
@@ -222,8 +226,10 @@ object GiovannaConnectors {
             activeTextAis
         }
 
+        val candidates = if (allowFallback) ordered else listOf(ordered.first())
         val failedNotes = mutableListOf<String>()
-        for (conn in ordered) {
+
+        for (conn in candidates) {
             if (conn.apiKey.isBlank()) {
                 failedNotes.add("${conn.name} (sem chave API configurada)")
                 continue
@@ -256,12 +262,7 @@ object GiovannaConnectors {
                             .getJSONObject("message")
                             .getString("content")
                             .trim()
-                        val fallbackInfo = if (failedNotes.isNotEmpty()) {
-                            " [Aviso: tentei antes ${failedNotes.joinToString(", ")}, mas usei ${conn.name} ($modelToUse) como alternativa]"
-                        } else {
-                            " [Gerado por: ${conn.name} - modelo $modelToUse]"
-                        }
-                        return "$fallbackInfo\n$answer"
+                        return "[Gerado por: ${conn.name} - modelo $modelToUse]\n$answer"
                     } else {
                         failedNotes.add("${conn.name} (cota esgotada ou erro HTTP ${response.code})")
                     }
@@ -271,18 +272,25 @@ object GiovannaConnectors {
             }
         }
 
-        return "Não consegui resposta em nenhuma IA de texto ativada. Motivos: ${failedNotes.joinToString("; ")}. Peça ao usuário para conferir as chaves no botão 'Conectores'."
-    }
+        val remaining = ordered.drop(1).map { it.name }
+        return if (!allowFallback && remaining.isNotEmpty()) {
+            "A IA principal falhou: ${failedNotes.joinToString(", ")}. Você tem outras IAs disponíveis (${remaining.joinToString(", ")}). PERGUNTE AO USUÁRIO agora se ele autoriza pular para a próxima IA!"
+        } else {
+            "Falha ao consultar as IAs de texto: ${failedNotes.joinToString("; ")}. Informe naturalmente ao usuário."
+        }
+        }
 
-        fun generate3dModel(description: String): String {
+            fun generate3dModel(description: String, allowFallback: Boolean = false): String {
         val ctx = appCtx ?: return "Conectores ainda não inicializados."
         val active3d = getConnectors(ctx).filter { it.enabled && it.category == "3D" }
         if (active3d.isEmpty()) {
             return "Nenhum conector 3D está ativado no menu Conectores."
         }
 
+        val candidates = if (allowFallback) active3d else listOf(active3d.first())
         val failedNotes = mutableListOf<String>()
-        for (conn in active3d) {
+
+        for (conn in candidates) {
             if (conn.apiKey.isBlank()) {
                 failedNotes.add("${conn.name} (sem chave API configurada)")
                 continue
@@ -350,26 +358,28 @@ object GiovannaConnectors {
                         prompt = description
                     )
 
-                    val fallbackText = if (failedNotes.isNotEmpty()) {
-                        " (Note: ${failedNotes.joinToString(", ")} falhou antes, então usei ${conn.name})"
-                    } else ""
-                    return "Modelo 3D gerado com sucesso pela IA '${conn.name}'$fallbackText e aberto na prévia 3D interativa na tela para o usuário girar, inspecionar e clicar em Aprovar antes de salvar em Downloads. Fale naturalmente qual IA você usou!"
+                    return "Modelo 3D gerado com sucesso pela IA '${conn.name}' e aberto na prévia 3D interativa na tela para o usuário girar e aprovar antes de salvar. Fale naturalmente qual IA você usou!"
                 }
             } catch (e: Exception) {
                 failedNotes.add("${conn.name} (${e.message})")
             }
         }
 
-        return "Não foi possível gerar o modelo 3D nos conectores ativos (${failedNotes.joinToString("; ")}). Informe naturalmente ao usuário o motivo e sugira conferir ou adicionar uma chave no botão 'Conectores'."
+        val remaining = active3d.drop(1).map { it.name }
+        return if (!allowFallback && remaining.isNotEmpty()) {
+            "A IA 3D principal falhou: ${failedNotes.joinToString(", ")}. Você tem outras IAs 3D disponíveis (${remaining.joinToString(", ")}). PERGUNTE AO USUÁRIO agora se ele autoriza pular para a próxima IA!"
+        } else {
+            "Não foi possível gerar o modelo 3D (${failedNotes.joinToString("; ")}). Informe naturalmente ao usuário."
+        }
     }
 
-    fun generateImageAsset(prompt: String): String {
+    fun generateImageAsset(prompt: String, allowFallback: Boolean = false): String {
         val ctx = appCtx ?: return "Conectores ainda não inicializados."
         val activeImg = getConnectors(ctx).filter { it.enabled && it.category == "IMAGE" }
         if (activeImg.isEmpty()) {
             return "Nenhum conector de Imagem está ativado no menu Conectores."
         }
-        val engines = listOf("flux", "turbo")
+        val engines = if (allowFallback) listOf("flux", "turbo") else listOf("flux")
         for (engine in engines) {
             try {
                 val encoded = URLEncoder.encode(prompt, "UTF-8")
@@ -390,6 +400,10 @@ object GiovannaConnectors {
                 }
             } catch (_: Exception) {}
         }
-        return "Os motores de imagem estão temporariamente indisponíveis."
+        return if (!allowFallback) {
+            "O motor principal de imagem (Flux) falhou ou está esgotado. PERGUNTE AO USUÁRIO agora se ele autoriza pular para o motor alternativo (Turbo)!"
+        } else {
+            "Os motores de imagem estão temporariamente indisponíveis."
+        }
     }
 }
