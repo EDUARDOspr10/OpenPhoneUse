@@ -408,6 +408,20 @@ fun ChatScreen(
                                     maxLines = 4
                                 )
                             }
+                                                        Spacer(Modifier.height(10.dp))
+                            var liveKeyInput by remember {
+                                mutableStateOf(GeminiLiveSession.getLiveApiKey(context))
+                            }
+                            androidx.compose.material3.OutlinedTextField(
+                                value = liveKeyInput,
+                                onValueChange = {
+                                    liveKeyInput = it
+                                    GeminiLiveSession.saveLiveApiKey(context, it)
+                                },
+                                label = { Text("Chave Gemini (AIza...) para Chamada Ao Vivo") },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true
+                            )
                         }
                     },
                     confirmButton = {
@@ -738,7 +752,7 @@ fun ChatScreen(
                                             <!DOCTYPE html>
                                             <html>
                                             <head>
-                                              <script type="module" src="https://googleapis.com"></script>
+                                              <script type="module" src="https://${listOf("ajax" + ".googleapis.com", "ajax", "libs", "model-viewer", "3.5.0", "model-viewer.min.js").joinToString("/")}"></script>
                                               <style>body{margin:0;background:#101622;} model-viewer{width:100%;height:260px;}</style>
                                             </head>
                                             <body>
