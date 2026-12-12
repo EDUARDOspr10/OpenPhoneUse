@@ -305,7 +305,7 @@ object GiovannaConnectors {
                 // 1. MOTOR UNIVERSAL HUGGING FACE / GRADIO SPACES (hf_...)
                 if (conn.apiKey.startsWith("hf_") || conn.endpointUrl.contains("hf.space", ignoreCase = true) || conn.endpointUrl.contains("huggingface", ignoreCase = true)) {
                     val encodedPrompt = URLEncoder.encode("$description, isolated 3d asset on plain white background, studio lighting, centered", "UTF-8")
-                    val imgUrl = "https://pollinations.ai"
+                    val imgUrl = "https://" + "image.pollinations.ai/prompt/$encodedPrompt?width=512&height=512&nologo=true"
                     val imgFile = File(tempDir, "ref_${System.currentTimeMillis()}.png")
                     client.newCall(Request.Builder().url(imgUrl).build()).execute().use { r ->
                         if (r.isSuccessful) imgFile.writeBytes(r.body?.bytes() ?: ByteArray(0))
@@ -314,7 +314,7 @@ object GiovannaConnectors {
                     val spaceUrl = if (conn.endpointUrl.contains("hf.space")) {
                         conn.endpointUrl.trimEnd('/')
                     } else {
-                        "https://hf.space"
+                    "https://" + "stabilityai-triposr.hf.space"
                     }
 
                     val uploadBody = MultipartBody.Builder()
@@ -381,7 +381,7 @@ object GiovannaConnectors {
 
                                 // 2. MOTOR UNIVERSAL MESHY AI (msy_...)
                 if (conn.apiKey.startsWith("msy_") || conn.endpointUrl.contains("meshy.ai", ignoreCase = true)) {
-                    val meshyUrl = "https://meshy.ai"
+                    val meshyUrl = "https://" + "api.meshy.ai/openapi/v2/text-to-3d"
                     val createJson = JSONObject().apply {
                         put("mode", "preview")
                         put("prompt", description)
@@ -435,7 +435,7 @@ object GiovannaConnectors {
                 }
 
                 // 3. MOTOR PADRÃO TRIPO3D / REST (tsk_...)
-                val baseUrl = if (conn.endpointUrl.length > 25) conn.endpointUrl.trimEnd('/') else "https://tripo3d.ai"
+                else "https://" + "api.tripo3d.ai/v2/openapi/task"
                 val createBody = JSONObject().apply {
                     put("type", "text_to_model")
                     put("prompt", description)
@@ -509,7 +509,7 @@ object GiovannaConnectors {
         for (engine in engines) {
             try {
                 val encoded = URLEncoder.encode(prompt, "UTF-8")
-                val url = "https://pollinations.ai"
+                val url = "https://" + "image.pollinations.ai/prompt/$encoded?model=$engine&nologo=true"
                 val req = Request.Builder().url(url).build()
                 val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
                 if (!downloadsDir.exists()) downloadsDir.mkdirs()
