@@ -57,7 +57,7 @@ object GeminiLiveSession {
     fun getLiveApiKey(context: Context): String {
         val saved = context.applicationContext.getSharedPreferences("live_voice_prefs", Context.MODE_PRIVATE)
             .getString("gemini_key", "").orEmpty().trim()
-        if (saved.startsWith("AIza")) return saved
+        if (saved.length > 10) return saved
 
         val prefsDir = File(context.applicationInfo.dataDir, "shared_prefs")
         val fileNames = prefsDir.listFiles()?.map { it.nameWithoutExtension }.orEmpty()
@@ -88,7 +88,7 @@ object GeminiLiveSession {
 
         val apiKey = getLiveApiKey(ctx)
         if (apiKey.isBlank()) {
-            Toast.makeText(context, "Cole sua chave AIza... do Gemini no botão Voz!", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "Cole sua chave do Gemini no botão Voz!", Toast.LENGTH_LONG).show()
             return
         }
 
@@ -150,13 +150,18 @@ object GeminiLiveSession {
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
                 CoroutineScope(Dispatchers.Main).launch {
-                    Toast.makeText(ctx, "Falha na chamada ao vivo: ${t.message}", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(ctx, "Falha na chamada ao vivo: ${t.message}", Toast.LENGTH_LONG).show()
                     stop()
                 }
             }
 
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
-                CoroutineScope(Dispatchers.Main).launch { stop() }
+                CoroutineScope(Dispatchers.Main).launch {
+                    if (reason.isNotBlank()) {
+                        Toast.makeText(ctx, "Chamada encerrada ($code): $reason", Toast.LENGTH_LONG).show()
+                    }
+                    stop()
+                }
             }
         })
     }
