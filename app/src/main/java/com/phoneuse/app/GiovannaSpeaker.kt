@@ -1,6 +1,8 @@
 package com.phoneuse.app
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Bundle
 import android.os.PowerManager
@@ -8,6 +10,9 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -22,6 +27,9 @@ object GiovannaSpeaker {
     const val ENGINE_ANDROID = "android"
     const val ENGINE_ELEVEN = "elevenlabs"
     const val ENGINE_GROQ = "groq"
+
+    private val _isSpeaking = MutableStateFlow(false)
+    val isSpeaking: StateFlow<Boolean> = _isSpeaking
 
     private var androidTts: TextToSpeech? = null
     private var ttsReady = false
@@ -67,6 +75,22 @@ object GiovannaSpeaker {
         }
     }
 
+    private fun routeAudioToHeadsetMedia(context: Context) {
+        try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                am.clearCommunicationDevice()
+            } else {
+                @Suppress("DEPRECATION")
+                am.isBluetoothScoOn = false
+                @Suppress("DEPRECATION")
+                am.stopBluetoothSco()
+            }
+            am.mode = AudioManager.MODE_NORMAL
+            am.isSpeakerphoneOn = false
+        } catch (_: Exception) {}
+    }
+
     fun speak(context: Context, rawText: String) {
         val text = rawText
             .replace(Regex("[*#`_~]"), "")
@@ -75,13 +99,18 @@ object GiovannaSpeaker {
         if (text.isBlank()) return
 
         stop()
+        _isSpeaking.value = true
         acquireWakeLock(context)
+        routeAudioToHeadsetMedia(context)
 
         val engine = getSelectedEngine(context)
         val keys = getKeyPool(context, engine)
 
         if (engine == ENGINE_ANDROID || keys.isEmpty()) {
-            speakAndroidFallback(context, text)
+            CoroutineScope(Dispatchers.Main).launch {
+                delay(280L)
+                speakAndroidFallback(context, text)
+            }
             return
         }
 
@@ -106,16 +135,21 @@ object GiovannaSpeaker {
 
             if (audioFile != null && audioFile.exists() && audioFile.length() > 100) {
                 CoroutineScope(Dispatchers.Main).launch {
+                    routeAudioToHeadsetMedia(context)
+                    delay(250L)
                     playAudioFile(context, audioFile, text)
                 }
             } else {
-                // Plano B infalível: se todas as chaves falharem/acabarem, usa a voz neural do celular
-                speakAndroidFallback(context, text)
+                CoroutineScope(Dispatchers.Main).launch {
+                    routeAudioToHeadsetMedia(context)
+                    delay(250L)
+                    speakAndroidFallback(context, text)
+                }
             }
         }
     }
 
-    private fun fetchElevenLabsAudio(context: Context, text: String, apiKey: String): File? {
+        private fun fetchElevenLabsAudio(context: Context, text: String, apiKey: String): File? {
         return try {
             val host = listOf("api", "elevenlabs", "io").joinToString(".")
             val path = listOf("v1", "text-to-speech", "21m00Tcm4TlvDq8ikWAM").joinToString("/")
@@ -176,8 +210,15 @@ object GiovannaSpeaker {
     private fun playAudioFile(context: Context, file: File, fallbackText: String) {
         try {
             mediaPlayer = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
                 setDataSource(file.absolutePath)
                 setOnCompletionListener {
+                    _isSpeaking.value = false
                     releaseWakeLock()
                     it.release()
                 }
@@ -203,21 +244,35 @@ object GiovannaSpeaker {
                         androidTts?.setPitch(1.06f)
                         androidTts?.setSpeechRate(1.12f)
                         androidTts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                            override fun onStart(utteranceId: String?) {}
-                            override fun onDone(utteranceId: String?) { releaseWakeLock() }
-                            override fun onError(utteranceId: String?) { releaseWakeLock() }
+                            override fun onStart(utteranceId: String?) { _isSpeaking.value = true }
+                            override fun onDone(utteranceId: String?) {
+                                _isSpeaking.value = false
+                                releaseWakeLock()
+                            }
+                            override fun onError(utteranceId: String?) {
+                                _isSpeaking.value = false
+                                releaseWakeLock()
+                            }
                         })
                         ttsReady = true
-                        val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f) }
+                        val params = Bundle().apply {
+                            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+                            putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
+                        }
                         androidTts?.speak(text, TextToSpeech.QUEUE_FLUSH, params, "instant_reply")
                     } else {
+                        _isSpeaking.value = false
                         releaseWakeLock()
                     }
                 }
             } else if (ttsReady) {
-                val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f) }
+                val params = Bundle().apply {
+                    putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+                    putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
+                }
                 androidTts?.speak(text, TextToSpeech.QUEUE_FLUSH, params, "instant_reply")
             } else {
+                _isSpeaking.value = false
                 releaseWakeLock()
             }
         }
@@ -241,6 +296,7 @@ object GiovannaSpeaker {
     }
 
     fun stop() {
+        _isSpeaking.value = false
         try { androidTts?.stop() } catch (_: Exception) {}
         try {
             mediaPlayer?.stop()
