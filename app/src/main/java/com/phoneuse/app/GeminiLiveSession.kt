@@ -14,8 +14,6 @@ import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import android.util.Base64
 import android.widget.Toast
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -51,38 +49,19 @@ object GeminiLiveSession {
         .readTimeout(0, TimeUnit.SECONDS)
         .build()
 
-    fun toggle(context: Context, onPhoneCommand: (String) -> Unit) {
-        if (_isConnected.value) {
-            stop()
-            Toast.makeText(context, "Chamada ao vivo encerrada", Toast.LENGTH_SHORT).show()
-        } else {
-            start(context, onPhoneCommand)
-        }
+    fun saveLiveApiKey(context: Context, key: String) {
+        context.applicationContext.getSharedPreferences("live_voice_prefs", Context.MODE_PRIVATE)
+            .edit().putString("gemini_key", key.trim()).apply()
     }
 
-    private fun resolveGeminiApiKey(context: Context): String {
+    fun getLiveApiKey(context: Context): String {
+        val saved = context.applicationContext.getSharedPreferences("live_voice_prefs", Context.MODE_PRIVATE)
+            .getString("gemini_key", "").orEmpty().trim()
+        if (saved.startsWith("AIza")) return saved
+
         val prefsDir = File(context.applicationInfo.dataDir, "shared_prefs")
         val fileNames = prefsDir.listFiles()?.map { it.nameWithoutExtension }.orEmpty()
-        val masterKey = runCatching {
-            MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
-        }.getOrNull()
-
         for (name in fileNames) {
-            if (masterKey != null) {
-                val encPrefs = runCatching {
-                    EncryptedSharedPreferences.create(
-                        context,
-                        name,
-                        masterKey,
-                        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-                    )
-                }.getOrNull()
-                encPrefs?.all?.values?.forEach { v ->
-                    val s = v?.toString()?.trim().orEmpty()
-                    if (s.startsWith("AIza")) return s
-                }
-            }
             val plainPrefs = runCatching { context.getSharedPreferences(name, Context.MODE_PRIVATE) }.getOrNull()
             plainPrefs?.all?.values?.forEach { v ->
                 val s = v?.toString()?.trim().orEmpty()
@@ -92,15 +71,24 @@ object GeminiLiveSession {
         return ""
     }
 
+    fun toggle(context: Context, onPhoneCommand: (String) -> Unit) {
+        if (_isConnected.value) {
+            stop()
+            Toast.makeText(context, "Chamada ao vivo encerrada", Toast.LENGTH_SHORT).show()
+        } else {
+            start(context, onPhoneCommand)
+        }
+    }
+
         @SuppressLint("MissingPermission")
     fun start(context: Context, @Suppress("UNUSED_PARAMETER") onPhoneCommand: (String) -> Unit) {
         stop()
         val ctx = context.applicationContext
         appContext = ctx
 
-        val apiKey = resolveGeminiApiKey(ctx)
+        val apiKey = getLiveApiKey(ctx)
         if (apiKey.isBlank()) {
-            Toast.makeText(context, "Chave Gemini não encontrada nas Configurações!", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "Cole sua chave AIza... do Gemini no botão Voz!", Toast.LENGTH_LONG).show()
             return
         }
 
