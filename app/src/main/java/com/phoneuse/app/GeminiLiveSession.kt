@@ -44,12 +44,10 @@ object GeminiLiveSession {
         commandCallback = onPhoneCommand
         _isConnected.value = true
 
-        enableBluetoothMic(ctx)
-
         Toast.makeText(context, "Chamada ao vivo ativa! Pode falar...", Toast.LENGTH_SHORT).show()
         GiovannaSpeaker.speak(context, "Oi Eduardo! Estou aqui com você, pode falar o que precisar.")
 
-        scheduleListen(2800L)
+        scheduleListen(1800L)
     }
 
     private fun enableBluetoothMic(context: Context) {
@@ -104,6 +102,7 @@ object GeminiLiveSession {
         loopJob = CoroutineScope(Dispatchers.Main).launch {
             delay(delayMs)
             if (_isConnected.value) {
+                appContext?.let { enableBluetoothMic(it) }
                 listenOnce()
             }
         }
@@ -118,7 +117,11 @@ object GeminiLiveSession {
             recognizer = SpeechRecognizer.createSpeechRecognizer(ctx).apply {
                 setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {}
-                    override fun onBeginningOfSpeech() {}
+
+                    override fun onBeginningOfSpeech() {
+                        GiovannaSpeaker.stop()
+                    }
+
                     override fun onRmsChanged(rmsdB: Float) {}
                     override fun onBufferReceived(buffer: ByteArray?) {}
                     override fun onEndOfSpeech() {}
@@ -133,8 +136,9 @@ object GeminiLiveSession {
                         val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         val spoken = matches?.firstOrNull()?.trim().orEmpty()
                         if (spoken.isNotBlank()) {
+                            disableBluetoothMic()
                             commandCallback?.invoke(spoken)
-                            scheduleListen(4500L)
+                            scheduleListen(1200L)
                         } else if (_isConnected.value) {
                             scheduleListen(600L)
                         }
