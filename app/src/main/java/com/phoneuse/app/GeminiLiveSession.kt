@@ -325,7 +325,17 @@ object GeminiLiveSession {
         activeCommDevice = null
         btScoActive = false
     }
-
+    fun setCallVolume(context: Context, level: Float) {
+        val clamped = level.coerceIn(0.05f, 1.0f)
+        runCatching { audioTrack?.setVolume(clamped) }
+        runCatching {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            val maxVoice = am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)
+            val target = (maxVoice * clamped).toInt().coerceIn(1, maxVoice)
+            am.setStreamVolume(AudioManager.STREAM_VOICE_CALL, target, 0)
+        }
+    }
+    
     fun stop() {
         _isConnected.value = false
         try { recordJob?.cancel() } catch (_: Exception) {}
