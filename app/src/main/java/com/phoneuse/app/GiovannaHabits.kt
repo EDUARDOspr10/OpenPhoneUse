@@ -6,12 +6,14 @@ import org.json.JSONArray
 object GiovannaHabits {
     private const val PREFS_NAME = "giovanna_habits_prefs"
     private const val KEY_HABITS = "saved_habits_json"
-    private const val KEY_INITIALIZED = "defaults_initialized_v1"
+    private const val KEY_INITIALIZED = "defaults_initialized_v2"
 
     private val DEFAULT_HABITS = listOf(
         "Para comandos do Termux ou servidor local, use SEMPRE a ferramenta `termux_run` por baixo dos panos sem abrir o aplicativo Termux na tela.",
         "Para pesquisar informações rápidas na internet, use `web_search` em segundo plano sem abrir o navegador, a menos que o usuário peça para ver a página.",
-        "Para responder mensagens de texto de notificações recentes em segundo plano, use `reply_notification` sem abrir o app na tela."
+        "Para responder mensagens de texto de notificações recentes em segundo plano, use `reply_notification` sem abrir o app na tela.",
+        "No Termux local (127.0.0.1:8080), o usuário possui o Google Antigravity CLI (`agy` com Gemini 4 Hydrogen High) e as bibliotecas Python `trimesh`, `numpy` e `scipy` instalados. Para criar jogos, aplicativos, scripts complexos ou modelos 3D, sempre execute `!agy -p \"...\"` via `termux_run` sem abrir o app na tela.",
+        "Sempre que criar ou modificar um modelo 3D (.glb ou .obj) no Termux usando `trimesh` ou `agy`, salve em `/sdcard/Download/` e abra imediatamente o visualizador 3D interno usando a ferramenta `preview_3d_file` em vez de abrir o Prisma 3D."
     )
 
     @Volatile
@@ -25,7 +27,13 @@ object GiovannaHabits {
         appCtx = ctx
         val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         if (!prefs.getBoolean(KEY_INITIALIZED, false)) {
-            saveList(ctx, DEFAULT_HABITS)
+            val existing = getHabits(ctx).toMutableList()
+            DEFAULT_HABITS.forEach { rule ->
+                if (existing.none { it.equals(rule, ignoreCase = true) }) {
+                    existing.add(rule)
+                }
+            }
+            saveList(ctx, existing)
             prefs.edit().putBoolean(KEY_INITIALIZED, true).apply()
         } else {
             refreshCache(ctx)
