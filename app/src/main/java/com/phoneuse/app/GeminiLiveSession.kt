@@ -44,6 +44,7 @@ object GeminiLiveSession {
     private var noiseSuppressor: NoiseSuppressor? = null
     private var recordJob: Job? = null
     private var appContext: Context? = null
+    private var phoneCommandCallback: ((String) -> Unit)? = null
     private var btScoActive = false
     private var activeCommDevice: AudioDeviceInfo? = null
 
@@ -74,6 +75,11 @@ object GeminiLiveSession {
         return ""
     }
 
+    fun getSavedVolume(context: Context): Float {
+        return context.applicationContext.getSharedPreferences("live_voice_prefs", Context.MODE_PRIVATE)
+            .getFloat("call_vol", 0.5f).coerceIn(0.05f, 1.0f)
+    }
+
     fun toggle(context: Context, onPhoneCommand: (String) -> Unit) {
         if (_isConnected.value) {
             stop()
@@ -84,10 +90,11 @@ object GeminiLiveSession {
     }
 
         @SuppressLint("MissingPermission")
-    fun start(context: Context, @Suppress("UNUSED_PARAMETER") onPhoneCommand: (String) -> Unit) {
+    fun start(context: Context, onPhoneCommand: (String) -> Unit) {
         stop()
         val ctx = context.applicationContext
         appContext = ctx
+        phoneCommandCallback = onPhoneCommand
 
         val apiKey = getLiveApiKey(ctx)
         if (apiKey.isBlank()) {
@@ -95,10 +102,11 @@ object GeminiLiveSession {
             return
         }
 
+        GiovannaHabits.init(ctx)
         enableFullDuplexBluetooth(ctx)
-        setupAudioTrack()
+        setupAudioTrack(ctx)
         _isConnected.value = true
-        Toast.makeText(context, "Conectando voz em tempo real...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "Conectando voz + ferramentas...", Toast.LENGTH_SHORT).show()
 
         val host = listOf("generativelanguage", "googleapis", "com").joinToString(".")
         val wsUrl = "wss://$host/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$apiKey"
@@ -106,6 +114,17 @@ object GeminiLiveSession {
         val request = Request.Builder().url(wsUrl).build()
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
+                val habitsBlock = GiovannaHabits.getPromptBlock()
+                val sysText = buildString {
+                    append("Você é a Giovanna, assistente pessoal do Eduardo. Fale de forma natural, calorosa, direta e em português do Brasil. ")
+                    append("Você TEM acesso real ao Termux, ao celular, à internet, às notificações e à memória permanente através das suas ferramentas (termux_run, executar_tarefa_celular, save_habit, preview_3d_file, web_search e reply_notification). ")
+                    append("Sempre que o Eduardo pedir para rodar algo no Termux, pesquisar algo, mexer no celular ou guardar um aprendizado da conversa, chame a ferramenta correspondente imediatamente. ")
+                    append("APRENDIZADO CONTÍNUO: Quando o Eduardo ensinar algo novo, corrigir um procedimento ou definir uma preferência, use `save_habit` automaticamente para lembrar nas próximas conversas. ")
+                    append("TRAVA PREVENTIVA OBRIGATÓRIA: Se o Eduardo falar algo no calor do momento ou pedir algo que possa causar dor de cabeça depois (apagar arquivos/pastas com rm, sobrescrever projetos prontos sem backup, encerrar processos críticos, enviar mensagens externas, ações financeiras ou apagar/contradizer memórias), NÃO execute ainda — explique o risco em uma frase curta e pergunte se ele confirma antes de chamar a ferramenta.")
+                    append(habitsBlock)
+                }
+
+                val toolsArray = buildToolsArray()
                 val setupMsg = JSONObject().apply {
                     put("setup", JSONObject().apply {
                         put("model", "models/gemini-2.5-flash-native-audio-preview-12-2025")
@@ -121,11 +140,10 @@ object GeminiLiveSession {
                         })
                         put("systemInstruction", JSONObject().apply {
                             put("parts", JSONArray().apply {
-                                put(JSONObject().apply {
-                                    put("text", "Você é a Giovanna, assistente pessoal do Eduardo. Fale de forma natural, calorosa, direta e em português do Brasil. Cumprimente-o rapidamente agora.")
-                                })
+                                put(JSONObject().apply { put("text", sysText) })
                             })
                         })
+                        put("tools", toolsArray)
                     })
                 }
                 ws.send(setupMsg.toString())
@@ -157,7 +175,82 @@ object GeminiLiveSession {
         })
     }
 
-    private fun handleServerJson(raw: String) {
+        private fun buildToolsArray(): JSONArray {
+        return JSONArray().apply {
+            put(JSONObject().apply {
+                put("functionDeclarations", JSONArray().apply {
+                    put(JSONObject().apply {
+                        put("name", "termux_run")
+                        put("description", "Executa um comando shell ou script Python no Termux local em segundo plano.")
+                        put("parameters", JSONObject().apply {
+                            put("type", "OBJECT")
+                            put("properties", JSONObject().apply {
+                                put("comando", JSONObject().apply { put("type", "STRING"); put("description", "Comando bash/python para rodar no Termux") })
+                            })
+                            put("required", JSONArray().apply { put("comando") })
+                        })
+                    })
+                    put(JSONObject().apply {
+                        put("name", "executar_tarefa_celular")
+                        put("description", "Executa uma ação na tela do Android (abrir app, clicar, digitar, navegar).")
+                        put("parameters", JSONObject().apply {
+                            put("type", "OBJECT")
+                            put("properties", JSONObject().apply {
+                                put("tarefa", JSONObject().apply { put("type", "STRING"); put("description", "Descrição clara da ação no celular") })
+                            })
+                            put("required", JSONArray().apply { put("tarefa") })
+                        })
+                    })
+                    put(JSONObject().apply {
+                        put("name", "save_habit")
+                        put("description", "Salva permanentemente na memória uma preferência, comando, pasta ou aprendizado importante da conversa.")
+                        put("parameters", JSONObject().apply {
+                            put("type", "OBJECT")
+                            put("properties", JSONObject().apply {
+                                put("regra", JSONObject().apply { put("type", "STRING"); put("description", "Regra ou aprendizado claro para lembrar sempre") })
+                            })
+                            put("required", JSONArray().apply { put("regra") })
+                        })
+                    })
+                    put(JSONObject().apply {
+                        put("name", "preview_3d_file")
+                        put("description", "Abre o visualizador 3D interativo na tela para um arquivo .glb ou .obj.")
+                        put("parameters", JSONObject().apply {
+                            put("type", "OBJECT")
+                            put("properties", JSONObject().apply {
+                                put("file_path", JSONObject().apply { put("type", "STRING"); put("description", "Caminho completo do arquivo .glb ou .obj") })
+                            })
+                            put("required", JSONArray().apply { put("file_path") })
+                        })
+                    })
+                    put(JSONObject().apply {
+                        put("name", "web_search")
+                        put("description", "Pesquisa informações atualizadas na internet em segundo plano sem abrir o navegador.")
+                        put("parameters", JSONObject().apply {
+                            put("type", "OBJECT")
+                            put("properties", JSONObject().apply {
+                                put("query", JSONObject().apply { put("type", "STRING"); put("description", "Termo de busca") })
+                            })
+                            put("required", JSONArray().apply { put("query") })
+                        })
+                    })
+                    put(JSONObject().apply {
+                        put("name", "reply_notification")
+                        put("description", "Responde diretamente a uma notificação de mensagem recente em segundo plano.")
+                        put("parameters", JSONObject().apply {
+                            put("type", "OBJECT")
+                            put("properties", JSONObject().apply {
+                                put("app_ou_contato", JSONObject().apply { put("type", "STRING"); put("description", "Nome do contato ou app") })
+                                put("mensagem", JSONObject().apply { put("type", "STRING"); put("description", "Texto da resposta") })
+                            })
+                            put("required", JSONArray().apply { put("app_ou_contato"); put("mensagem") })
+                        })
+                    })
+                })
+            })
+        }
+        }
+            private fun handleServerJson(raw: String) {
         try {
             val root = JSONObject(raw)
             if (root.has("setupComplete")) {
@@ -186,6 +279,48 @@ object GeminiLiveSession {
                 return
             }
 
+            val toolCall = root.optJSONObject("toolCall")
+            if (toolCall != null) {
+                val calls = toolCall.optJSONArray("functionCalls")
+                if (calls != null) {
+                    CoroutineScope(Dispatchers.IO).launch {
+                        val responses = JSONArray()
+                        for (i in 0 until calls.length()) {
+                            val call = calls.getJSONObject(i)
+                            val id = call.optString("id")
+                            val name = call.optString("name")
+                            val args = call.optJSONObject("args") ?: JSONObject()
+                            val resultText = when (name) {
+                                "termux_run" -> GiovannaConnectors.runTermux(args.optString("comando"))
+                                "save_habit" -> GiovannaHabits.addHabit(args.optString("regra"), appContext)
+                                "preview_3d_file" -> GiovannaConnectors.openLocalPreview(args.optString("file_path"))
+                                "web_search" -> GiovannaConnectors.webSearch(args.optString("query"))
+                                "reply_notification" -> GiovannaConnectors.replyNotification(
+                                    args.optString("app_ou_contato"),
+                                    args.optString("mensagem")
+                                )
+                                "executar_tarefa_celular" -> {
+                                    val t = args.optString("tarefa")
+                                    CoroutineScope(Dispatchers.Main).launch { phoneCommandCallback?.invoke(t) }
+                                    "Tarefa iniciada na tela do celular: $t"
+                                }
+                                else -> "Ferramenta desconhecida: $name"
+                            }
+                            responses.put(JSONObject().apply {
+                                put("id", id)
+                                put("name", name)
+                                put("response", JSONObject().apply { put("result", resultText) })
+                            })
+                        }
+                        val toolResp = JSONObject().apply {
+                            put("toolResponse", JSONObject().apply { put("functionResponses", responses) })
+                        }
+                        webSocket?.send(toolResp.toString())
+                    }
+                }
+                return
+            }
+
             val serverContent = root.optJSONObject("serverContent") ?: return
             if (serverContent.optBoolean("interrupted", false)) {
                 audioTrack?.pause()
@@ -205,10 +340,11 @@ object GeminiLiveSession {
                 }
             }
         } catch (_: Exception) {}
-    }
+            }
 
-        private fun setupAudioTrack() {
+                private fun setupAudioTrack(context: Context) {
         val minBuf = AudioTrack.getMinBufferSize(24000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val savedVol = getSavedVolume(context)
         audioTrack = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -227,6 +363,7 @@ object GeminiLiveSession {
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build().apply {
                 activeCommDevice?.let { runCatching { preferredDevice = it } }
+                setVolume(savedVol)
                 play()
             }
     }
@@ -325,8 +462,11 @@ object GeminiLiveSession {
         activeCommDevice = null
         btScoActive = false
     }
+
     fun setCallVolume(context: Context, level: Float) {
         val clamped = level.coerceIn(0.05f, 1.0f)
+        context.applicationContext.getSharedPreferences("live_voice_prefs", Context.MODE_PRIVATE)
+            .edit().putFloat("call_vol", clamped).apply()
         runCatching { audioTrack?.setVolume(clamped) }
         runCatching {
             val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
@@ -335,7 +475,7 @@ object GeminiLiveSession {
             am.setStreamVolume(AudioManager.STREAM_VOICE_CALL, target, 0)
         }
     }
-    
+
     fun stop() {
         _isConnected.value = false
         try { recordJob?.cancel() } catch (_: Exception) {}
