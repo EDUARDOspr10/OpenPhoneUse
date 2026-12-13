@@ -733,7 +733,7 @@ fun ChatScreen(
 
             preview3d?.let { model ->
                 androidx.compose.material3.AlertDialog(
-                    onDismissRequest = { com.phoneuse.app.GiovannaConnectors.closePreview(deleteTemp = true) },
+                    onDismissRequest = { com.phoneuse.app.GiovannaConnectors.closePreview(deleteTemp = false) },
                     title = {
                         Column {
                             Text("Prévia 3D Interativa")
@@ -742,25 +742,31 @@ fun ChatScreen(
                     },
                     text = {
                         Column {
+                            val glbDataUri = remember(model.tempFilePath) {
+                                runCatching {
+                                    val bytes = java.io.File(model.tempFilePath).readBytes()
+                                    val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                                    "data:model/gltf-binary;base64,$b64"
+                                }.getOrElse { "file://${model.tempFilePath}" }
+                            }
                             androidx.compose.ui.viewinterop.AndroidView(
                                 factory = { ctx ->
                                     android.webkit.WebView(ctx).apply {
                                         settings.javaScriptEnabled = true
-                                        settings.allowFileAccess = true
-                                        settings.allowFileAccessFromFileURLs = true
+                                        settings.domStorageEnabled = true
                                         val html = """
                                             <!DOCTYPE html>
                                             <html>
                                             <head>
                                               <script type="module" src="https://${listOf("ajax" + ".googleapis.com", "ajax", "libs", "model-viewer", "3.5.0", "model-viewer.min.js").joinToString("/")}"></script>
-                                              <style>body{margin:0;background:#101622;} model-viewer{width:100%;height:260px;}</style>
+                                              <style>body{margin:0;background:#101622;} model-viewer{width:100%;height:260px;--poster-color:#101622;}</style>
                                             </head>
                                             <body>
-                                              <model-viewer src="file://${model.tempFilePath}" auto-rotate camera-controls shadow-intensity="1"></model-viewer>
+                                              <model-viewer src="$glbDataUri" auto-rotate camera-controls shadow-intensity="1" exposure="1.2"></model-viewer>
                                             </body>
                                             </html>
                                         """.trimIndent()
-                                        loadDataWithBaseURL("file:///", html, "text/html", "UTF-8", null)
+                                        loadDataWithBaseURL("https://" + "localhost/", html, "text/html", "UTF-8", null)
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth().height(260.dp)
@@ -783,14 +789,14 @@ fun ChatScreen(
                         androidx.compose.material3.TextButton(
                             onClick = {
                                 val p = model.prompt
-                                com.phoneuse.app.GiovannaConnectors.closePreview(deleteTemp = true)
-                                vm.startCardPrompt("Não aprovei o modelo anterior ($p). Crie uma nova versão diferente usando generate_3d_model!")
+                                com.phoneuse.app.GiovannaConnectors.closePreview(deleteTemp = false)
+                                vm.startCardPrompt("Não aprovei o modelo anterior ($p). Crie uma nova versão diferente usando Termux + Trimesh!")
                             }
                         ) { Text("Refazer") }
                     }
                 )
             }
-            
+
             }
             
           
