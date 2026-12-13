@@ -762,7 +762,7 @@ fun ChatScreen(
                                               <style>body{margin:0;background:#101622;} model-viewer{width:100%;height:260px;--poster-color:#101622;}</style>
                                             </head>
                                             <body>
-                                              <model-viewer src="$glbDataUri" auto-rotate camera-controls shadow-intensity="1" exposure="1.2"></model-viewer>
+                                            <model-viewer src="$glbDataUri" auto-rotate camera-controls shadow-intensity="1" exposure="1.5" environment-image="neutral" bounds="tight"></model-viewer>
                                             </body>
                                             </html>
                                         """.trimIndent()
