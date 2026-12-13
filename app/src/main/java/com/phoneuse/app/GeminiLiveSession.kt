@@ -17,6 +17,7 @@ import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
@@ -44,6 +45,7 @@ object GeminiLiveSession {
     private var recordJob: Job? = null
     private var appContext: Context? = null
     private var btScoActive = false
+    private var activeCommDevice: AudioDeviceInfo? = null
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -159,21 +161,28 @@ object GeminiLiveSession {
         try {
             val root = JSONObject(raw)
             if (root.has("setupComplete")) {
-                val greetMsg = JSONObject().apply {
-                    put("clientContent", JSONObject().apply {
-                        put("turns", JSONArray().apply {
-                            put(JSONObject().apply {
-                                put("role", "user")
-                                put("parts", JSONArray().apply {
-                                    put(JSONObject().apply { put("text", "Oi Giovanna, entrei na chamada de voz.") })
+                CoroutineScope(Dispatchers.Main).launch {
+                    appContext?.let { enableFullDuplexBluetooth(it) }
+                    delay(450L)
+                    activeCommDevice?.let { dev ->
+                        runCatching { audioTrack?.preferredDevice = dev }
+                    }
+                    val greetMsg = JSONObject().apply {
+                        put("clientContent", JSONObject().apply {
+                            put("turns", JSONArray().apply {
+                                put(JSONObject().apply {
+                                    put("role", "user")
+                                    put("parts", JSONArray().apply {
+                                        put(JSONObject().apply { put("text", "Oi Giovanna, entrei na chamada de voz.") })
+                                    })
                                 })
                             })
+                            put("turnComplete", true)
                         })
-                        put("turnComplete", true)
-                    })
+                    }
+                    webSocket?.send(greetMsg.toString())
+                    webSocket?.let { startMicStreaming(it) }
                 }
-                webSocket?.send(greetMsg.toString())
-                webSocket?.let { startMicStreaming(it) }
                 return
             }
 
@@ -203,7 +212,7 @@ object GeminiLiveSession {
         audioTrack = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
             )
@@ -216,7 +225,10 @@ object GeminiLiveSession {
             )
             .setBufferSizeInBytes(minBuf * 2)
             .setTransferMode(AudioTrack.MODE_STREAM)
-            .build().apply { play() }
+            .build().apply {
+                activeCommDevice?.let { runCatching { preferredDevice = it } }
+                play()
+            }
     }
 
     @SuppressLint("MissingPermission")
@@ -230,6 +242,10 @@ object GeminiLiveSession {
             AudioFormat.ENCODING_PCM_16BIT,
             minBuf * 2
         )
+
+        activeCommDevice?.let { dev ->
+            runCatching { audioRecord?.preferredDevice = dev }
+        }
 
         val sessionId = audioRecord?.audioSessionId ?: 0
         if (sessionId != 0) {
@@ -276,6 +292,7 @@ object GeminiLiveSession {
                 }
                 if (btDevice != null) {
                     am.setCommunicationDevice(btDevice)
+                    activeCommDevice = btDevice
                     btScoActive = true
                 }
             } else {
@@ -305,6 +322,7 @@ object GeminiLiveSession {
             }
             am.mode = AudioManager.MODE_NORMAL
         } catch (_: Exception) {}
+        activeCommDevice = null
         btScoActive = false
     }
 
