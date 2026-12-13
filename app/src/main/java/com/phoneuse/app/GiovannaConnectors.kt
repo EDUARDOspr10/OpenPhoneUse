@@ -178,18 +178,45 @@ object GiovannaConnectors {
     }
 
     fun openLocalPreview(filePath: String, sourceAi: String = "Termux / Antigravity 3D"): String {
-        val file = File(filePath)
-        if (!file.exists() || file.length() == 0L) {
-            return "Arquivo 3D não encontrado em: $filePath"
+        val ctx = appCtx ?: return "Contexto não inicializado."
+        val tempDir = File(ctx.cacheDir, "3d_previews").apply { mkdirs() }
+        val fileName = File(filePath).name.ifBlank { "modelo_${System.currentTimeMillis() % 10000}.glb" }
+        val localTemp = File(tempDir, fileName)
+
+        val directFile = File(filePath)
+        if (directFile.exists() && directFile.canRead() && directFile.length() > 0L) {
+            directFile.copyTo(localTemp, overwrite = true)
+        } else {
+            try {
+                val payload = JSONObject().apply { put("comando", "!base64 -w 0 \"$filePath\"") }
+                val req = Request.Builder()
+                    .url("http://127.0.0.1:8080")
+                    .addHeader("Content-Type", "application/json")
+                    .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    val b64 = JSONObject(resp.body?.string().orEmpty()).optString("resposta").trim()
+                    if (b64.length > 50 && !b64.contains("No such file")) {
+                        val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                        localTemp.writeBytes(bytes)
+                    }
+                }
+            } catch (_: Exception) {}
         }
+
+        if (!localTemp.exists() || localTemp.length() == 0L) {
+            return "Não foi possível carregar o arquivo 3D de: $filePath"
+        }
+
         _active3dPreview.value = Model3DPreview(
-            tempFilePath = file.absolutePath,
-            fileName = file.name,
+            tempFilePath = localTemp.absolutePath,
+            fileName = fileName,
             sourceAi = sourceAi,
-            prompt = file.nameWithoutExtension
+            prompt = File(fileName).nameWithoutExtension
         )
-        return "Prévia 3D interativa aberta na tela para '${file.name}' (gerado por $sourceAi)."
+        return "Prévia 3D interativa aberta na tela para '$fileName' (gerado por $sourceAi)."
     }
+
 
     fun approveAndSavePreview(context: Context, openPrisma: Boolean = false) {
         val current = _active3dPreview.value ?: return
