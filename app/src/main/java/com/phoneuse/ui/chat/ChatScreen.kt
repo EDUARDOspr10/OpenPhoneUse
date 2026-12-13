@@ -198,6 +198,18 @@ fun ChatScreen(
             TopBar(model, fast, showMenuButton, onMenu, onModelChip, onNewChat = { vm.newChat() })
         }
             val liveCallOn by GeminiLiveSession.isConnected.collectAsState()
+                    androidx.compose.runtime.DisposableEffect(liveCallOn) {
+            val activity = context as? android.app.Activity
+            activity?.volumeControlStream = if (liveCallOn) {
+                android.media.AudioManager.STREAM_VOICE_CALL
+            } else {
+                android.media.AudioManager.USE_DEFAULT_STREAM_TYPE
+            }
+            onDispose {
+                activity?.volumeControlStream = android.media.AudioManager.USE_DEFAULT_STREAM_TYPE
+            }
+                    }
+                    
         val watchingOn by MessageWatcher.isWatching.collectAsState()
             Row(
             modifier = Modifier
