@@ -290,22 +290,22 @@ object GeminiLiveSession {
                             val id = call.optString("id")
                             val name = call.optString("name")
                             val args = call.optJSONObject("args") ?: JSONObject()
-                            val resultText = when (name) {
-                                "termux_run" -> GiovannaConnectors.runTermux(args.optString("comando"))
+                                        val resultText = when (name) {
+                                "termux_run" -> runTermuxDirect(args.optString("comando"))
                                 "save_habit" -> GiovannaHabits.addHabit(args.optString("regra"), appContext)
                                 "preview_3d_file" -> GiovannaConnectors.openLocalPreview(args.optString("file_path"))
-                                "web_search" -> GiovannaConnectors.webSearch(args.optString("query"))
-                                "reply_notification" -> GiovannaConnectors.replyNotification(
-                                    args.optString("app_ou_contato"),
-                                    args.optString("mensagem")
-                                )
-                                "executar_tarefa_celular" -> {
-                                    val t = args.optString("tarefa")
+                                "web_search", "reply_notification", "executar_tarefa_celular" -> {
+                                    val t = when (name) {
+                                        "web_search" -> "Pesquisar na internet: ${args.optString("query")}"
+                                        "reply_notification" -> "Responder notificação de ${args.optString("app_ou_contato")}: ${args.optString("mensagem")}"
+                                        else -> args.optString("tarefa")
+                                    }
                                     CoroutineScope(Dispatchers.Main).launch { phoneCommandCallback?.invoke(t) }
-                                    "Tarefa iniciada na tela do celular: $t"
+                                    "Ação iniciada na tela: $t"
                                 }
                                 else -> "Ferramenta desconhecida: $name"
-                            }
+                                        }
+                                        
                             responses.put(JSONObject().apply {
                                 put("id", id)
                                 put("name", name)
@@ -489,4 +489,23 @@ object GeminiLiveSession {
         webSocket = null
         disableFullDuplexBluetooth()
     }
+        private fun runTermuxDirect(comando: String): String {
+        return try {
+            val payload = JSONObject().apply { put("comando", comando) }
+            val mediaType = okhttp3.MediaType.parse("application/json") ?: okhttp3.MediaType.get("application/json")
+            val body = okhttp3.RequestBody.create(mediaType, payload.toString())
+            val req = Request.Builder()
+                .url("http://127.0.0.1:8080")
+                .addHeader("Content-Type", "application/json")
+                .post(body)
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body()?.string().orEmpty()
+                JSONObject(raw).optString("resposta", raw).ifBlank { "Comando executado no Termux." }
+            }
+        } catch (e: Exception) {
+            "Erro ao conectar no Termux (127.0.0.1:8080): ${e.message}"
+        }
+        }
+        
 }
