@@ -26,6 +26,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -126,26 +127,14 @@ object GeminiLiveSession {
                     })
                 }
                 ws.send(setupMsg.toString())
-
-                val greetMsg = JSONObject().apply {
-                    put("clientContent", JSONObject().apply {
-                        put("turns", JSONArray().apply {
-                            put(JSONObject().apply {
-                                put("role", "user")
-                                put("parts", JSONArray().apply {
-                                    put(JSONObject().apply { put("text", "Oi Giovanna, entrei na chamada de voz.") })
-                                })
-                            })
-                        })
-                        put("turnComplete", true)
-                    })
-                }
-                ws.send(greetMsg.toString())
-                startMicStreaming(ws)
             }
 
             override fun onMessage(ws: WebSocket, text: String) {
                 handleServerJson(text)
+            }
+
+            override fun onMessage(ws: WebSocket, bytes: ByteString) {
+                handleServerJson(bytes.utf8())
             }
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
@@ -169,6 +158,25 @@ object GeminiLiveSession {
     private fun handleServerJson(raw: String) {
         try {
             val root = JSONObject(raw)
+            if (root.has("setupComplete")) {
+                val greetMsg = JSONObject().apply {
+                    put("clientContent", JSONObject().apply {
+                        put("turns", JSONArray().apply {
+                            put(JSONObject().apply {
+                                put("role", "user")
+                                put("parts", JSONArray().apply {
+                                    put(JSONObject().apply { put("text", "Oi Giovanna, entrei na chamada de voz.") })
+                                })
+                            })
+                        })
+                        put("turnComplete", true)
+                    })
+                }
+                webSocket?.send(greetMsg.toString())
+                webSocket?.let { startMicStreaming(it) }
+                return
+            }
+
             val serverContent = root.optJSONObject("serverContent") ?: return
             if (serverContent.optBoolean("interrupted", false)) {
                 audioTrack?.pause()
