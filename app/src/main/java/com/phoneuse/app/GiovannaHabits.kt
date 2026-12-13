@@ -6,14 +6,16 @@ import org.json.JSONArray
 object GiovannaHabits {
     private const val PREFS_NAME = "giovanna_habits_prefs"
     private const val KEY_HABITS = "saved_habits_json"
-    private const val KEY_INITIALIZED = "defaults_initialized_v2"
+    private const val KEY_INITIALIZED = "defaults_initialized_v3"
 
     private val DEFAULT_HABITS = listOf(
         "Para comandos do Termux ou servidor local, use SEMPRE a ferramenta `termux_run` por baixo dos panos sem abrir o aplicativo Termux na tela.",
         "Para pesquisar informações rápidas na internet, use `web_search` em segundo plano sem abrir o navegador, a menos que o usuário peça para ver a página.",
         "Para responder mensagens de texto de notificações recentes em segundo plano, use `reply_notification` sem abrir o app na tela.",
-        "No Termux local (127.0.0.1:8080), o usuário possui o Google Antigravity CLI (`agy` com Gemini 4 Hydrogen High) e as bibliotecas Python `trimesh`, `numpy` e `scipy` instalados. Para criar jogos, aplicativos, scripts complexos ou modelos 3D, sempre execute `!agy -p \"...\"` via `termux_run` sem abrir o app na tela.",
-        "Sempre que criar ou modificar um modelo 3D (.glb ou .obj) no Termux usando `trimesh` ou `agy`, salve em `/sdcard/Download/` e abra imediatamente o visualizador 3D interno usando a ferramenta `preview_3d_file` em vez de abrir o Prisma 3D."
+        "No Termux local (127.0.0.1:8080), o usuário possui o Google Antigravity CLI (`agy` com Gemini 4 Hydrogen High) e as bibliotecas Python `trimesh`, `numpy` e 'scipy' instalados. Para criar jogos, aplicativos, scripts complexos ou modelos 3D, sempre execute `!agy -p \"...\"` via `termux_run` sem abrir o app na tela.",
+        "Sempre que criar ou modificar um modelo 3D (.glb ou .obj) no Termux usando `trimesh` ou `agy`, salve em `/sdcard/Download/` e abra imediatamente o visualizador 3D interno usando a ferramenta `preview_3d_file` em vez de abrir o Prisma 3D.",
+        "APRENDIZADO CONTÍNUO: Sempre que o usuário ensinar um procedimento novo, corrigir um erro ou definir uma preferência importante na conversa, salve automaticamente usando `save_habit` sem precisar que ele peça.",
+        "TRAVA PREVENTIVA: Antes de executar comandos destrutivos (apagar arquivos/pastas, sobrescrever projetos sem backup, encerrar serviços críticos), enviar mensagens externas, fazer ações financeiras ou gravar regras contraditórias, pause, explique o risco em uma frase curta e peça confirmação explícita do usuário."
     )
 
     @Volatile
