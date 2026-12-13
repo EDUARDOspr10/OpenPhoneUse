@@ -167,13 +167,13 @@ fun ChatScreen(
             revealNewestStart(listState)
         }
     }
-        val lastMsg = messages.lastOrNull()
- LaunchedEffect(lastMsg?.id, lastMsg?.text) {
-     if (lastMsg != null && lastMsg.role == MessageRole.ASSISTANT && lastMsg.text.isNotBlank()) {
-         kotlinx.coroutines.delay(800)
-         GiovannaSpeaker.speak(context, lastMsg.text)
-     }
- }
+    val lastMsg = messages.lastOrNull()
+    LaunchedEffect(lastMsg?.id, live) {
+        if (!live && lastMsg != null && lastMsg.role == MessageRole.ASSISTANT && lastMsg.text.isNotBlank()) {
+            GiovannaSpeaker.speak(context, lastMsg.text)
+        }
+    }
+    
  
     fun submit() {
         val t = input.text
@@ -209,7 +209,27 @@ fun ChatScreen(
                 activity?.volumeControlStream = android.media.AudioManager.USE_DEFAULT_STREAM_TYPE
             }
                     }
-                    
+            if (liveCallOn) {
+            var callVol by remember { mutableStateOf(1.0f) }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Vol:", fontSize = 12.sp, color = c.textSub)
+                androidx.compose.material3.Slider(
+                    value = callVol,
+                    onValueChange = {
+                        callVol = it
+                        GeminiLiveSession.setCallVolume(context, it)
+                    },
+                    valueRange = 0.05f..1.0f,
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+                )
+            }
+            }
+            
         val watchingOn by MessageWatcher.isWatching.collectAsState()
             Row(
             modifier = Modifier
