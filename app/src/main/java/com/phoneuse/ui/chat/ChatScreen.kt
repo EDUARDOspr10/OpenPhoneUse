@@ -167,12 +167,14 @@ fun ChatScreen(
             revealNewestStart(listState)
         }
     }
+    val liveCallOn by GeminiLiveSession.isConnected.collectAsState()
     val lastMsg = messages.lastOrNull()
     LaunchedEffect(lastMsg?.id, live) {
-        if (!live && lastMsg != null && lastMsg.role == MessageRole.ASSISTANT && lastMsg.text.isNotBlank()) {
+        if (!live && !liveCallOn && lastMsg != null && lastMsg.role == MessageRole.ASSISTANT && lastMsg.text.isNotBlank()) {
             GiovannaSpeaker.speak(context, lastMsg.text)
         }
     }
+    
     
  
     fun submit() {
@@ -197,7 +199,7 @@ fun ChatScreen(
         } else {
             TopBar(model, fast, showMenuButton, onMenu, onModelChip, onNewChat = { vm.newChat() })
         }
-            val liveCallOn by GeminiLiveSession.isConnected.collectAsState()
+            
                     androidx.compose.runtime.DisposableEffect(liveCallOn) {
             val activity = context as? android.app.Activity
             activity?.volumeControlStream = if (liveCallOn) {
@@ -210,7 +212,7 @@ fun ChatScreen(
             }
                     }
             if (liveCallOn) {
-            var callVol by remember { mutableStateOf(1.0f) }
+            var callVol by remember { mutableStateOf(GeminiLiveSession.getSavedVolume(context)) }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
