@@ -489,23 +489,26 @@ object GeminiLiveSession {
         webSocket = null
         disableFullDuplexBluetooth()
     }
-        private fun runTermuxDirect(comando: String): String {
+    private fun runTermuxDirect(comando: String): String {
         return try {
-            val payload = JSONObject().apply { put("comando", comando) }
-            val mediaType = okhttp3.MediaType.parse("application/json") ?: okhttp3.MediaType.get("application/json")
-            val body = okhttp3.RequestBody.create(mediaType, payload.toString())
-            val req = Request.Builder()
-                .url("http://127.0.0.1:8080")
-                .addHeader("Content-Type", "application/json")
-                .post(body)
-                .build()
-            client.newCall(req).execute().use { resp ->
-                val raw = resp.body()?.string().orEmpty()
-                JSONObject(raw).optString("resposta", raw).ifBlank { "Comando executado no Termux." }
+            val url = java.net.URL("http://127.0.0.1:8080")
+            val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 5000
+                readTimeout = 30000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
             }
+            val payload = JSONObject().apply { put("comando", comando) }.toString()
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
+            val raw = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            conn.disconnect()
+            JSONObject(raw).optString("resposta", raw).ifBlank { "Comando executado no Termux." }
         } catch (e: Exception) {
             "Erro ao conectar no Termux (127.0.0.1:8080): ${e.message}"
         }
-        }
+    }
+    
         
 }
