@@ -37,6 +37,14 @@ object GeminiLiveSession {
     private val _isConnected = MutableStateFlow(false)
     val isConnected: StateFlow<Boolean> = _isConnected
 
+    private val _isMuted = MutableStateFlow(false)
+    val isMuted: StateFlow<Boolean> = _isMuted
+
+    private val _isSpeaking = MutableStateFlow(false)
+    val isSpeaking: StateFlow<Boolean> = _isSpeaking
+
+    private var lastSpeechEndMs = 0L
+
     private var webSocket: WebSocket? = null
     private var audioRecord: AudioRecord? = null
     private var audioTrack: AudioTrack? = null
@@ -53,7 +61,30 @@ object GeminiLiveSession {
         .readTimeout(0, TimeUnit.SECONDS)
         .build()
 
-    fun saveLiveApiKey(context: Context, key: String) {
+    fun toggleMute() {
+        _isMuted.value = !_isMuted.value
+    }
+
+    fun sendTextInCall(text: String): Boolean {
+        val ws = webSocket ?: return false
+        if (!_isConnected.value || text.isBlank()) return false
+        val msg = JSONObject().apply {
+            put("clientContent", JSONObject().apply {
+                put("turns", JSONArray().apply {
+                    put(JSONObject().apply {
+                        put("role", "user")
+                        put("parts", JSONArray().apply {
+                            put(JSONObject().apply { put("text", text.trim()) })
+                        })
+                    })
+                })
+                put("turnComplete", true)
+            })
+        }
+        return ws.send(msg.toString())
+    }
+
+        fun saveLiveApiKey(context: Context, key: String) {
         context.applicationContext.getSharedPreferences("live_voice_prefs", Context.MODE_PRIVATE)
             .edit().putString("gemini_key", key.trim()).apply()
     }
@@ -89,7 +120,7 @@ object GeminiLiveSession {
         }
     }
 
-        @SuppressLint("MissingPermission")
+    @SuppressLint("MissingPermission")
     fun start(context: Context, onPhoneCommand: (String) -> Unit) {
         stop()
         val ctx = context.applicationContext
@@ -250,6 +281,7 @@ object GeminiLiveSession {
             })
         }
         }
+
             private fun handleServerJson(raw: String) {
         try {
             val root = JSONObject(raw)
@@ -290,7 +322,7 @@ object GeminiLiveSession {
                             val id = call.optString("id")
                             val name = call.optString("name")
                             val args = call.optJSONObject("args") ?: JSONObject()
-                                        val resultText = when (name) {
+                            val resultText = when (name) {
                                 "termux_run" -> runTermuxDirect(args.optString("comando"))
                                 "save_habit" -> GiovannaHabits.addHabit(args.optString("regra"), appContext)
                                 "preview_3d_file" -> GiovannaConnectors.openLocalPreview(args.optString("file_path"))
@@ -304,8 +336,8 @@ object GeminiLiveSession {
                                     "Ação iniciada na tela: $t"
                                 }
                                 else -> "Ferramenta desconhecida: $name"
-                                        }
-                                        
+                            }
+
                             responses.put(JSONObject().apply {
                                 put("id", id)
                                 put("name", name)
@@ -322,10 +354,16 @@ object GeminiLiveSession {
             }
 
             val serverContent = root.optJSONObject("serverContent") ?: return
+            if (serverContent.optBoolean("turnComplete", false)) {
+                _isSpeaking.value = false
+                lastSpeechEndMs = System.currentTimeMillis()
+            }
             if (serverContent.optBoolean("interrupted", false)) {
-                audioTrack?.pause()
-                audioTrack?.flush()
-                audioTrack?.play()
+                if (!_isMuted.value && System.currentTimeMillis() - lastSpeechEndMs > 800L && !_isSpeaking.value) {
+                    audioTrack?.pause()
+                    audioTrack?.flush()
+                    audioTrack?.play()
+                }
                 return
             }
             val modelTurn = serverContent.optJSONObject("modelTurn") ?: return
@@ -335,21 +373,23 @@ object GeminiLiveSession {
                 val mime = inlineData.optString("mimeType")
                 val b64 = inlineData.optString("data")
                 if (mime.startsWith("audio/pcm") && b64.isNotBlank()) {
+                    _isSpeaking.value = true
+                    lastSpeechEndMs = System.currentTimeMillis()
                     val pcmBytes = Base64.decode(b64, Base64.DEFAULT)
                     audioTrack?.write(pcmBytes, 0, pcmBytes.size)
                 }
             }
         } catch (_: Exception) {}
-            }
+    }
 
-                private fun setupAudioTrack(context: Context) {
+    private fun setupAudioTrack(context: Context) {
         val minBuf = AudioTrack.getMinBufferSize(24000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val savedVol = getSavedVolume(context)
         audioTrack = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .setContentType(AudioFormat.CONTENT_TYPE_SPEECH)
                     .build()
             )
             .setAudioFormat(
@@ -359,7 +399,7 @@ object GeminiLiveSession {
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build()
             )
-            .setBufferSizeInBytes(minBuf * 2)
+            .setBufferSizeInBytes(minBuf * 6)
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build().apply {
                 activeCommDevice?.let { runCatching { preferredDevice = it } }
@@ -368,7 +408,7 @@ object GeminiLiveSession {
             }
     }
 
-    @SuppressLint("MissingPermission")
+        @SuppressLint("MissingPermission")
     private fun startMicStreaming(ws: WebSocket) {
         val sampleRate = 16000
         val minBuf = AudioRecord.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -399,7 +439,8 @@ object GeminiLiveSession {
             val buffer = ByteArray(2048)
             while (isActive && _isConnected.value) {
                 val read = audioRecord?.read(buffer, 0, buffer.size) ?: -1
-                if (read > 0) {
+                val suppressEcho = _isSpeaking.value || (System.currentTimeMillis() - lastSpeechEndMs < 450L)
+                if (read > 0 && !_isMuted.value && !suppressEcho) {
                     val b64 = Base64.encodeToString(buffer, 0, read, Base64.NO_WRAP)
                     val chunk = JSONObject().apply {
                         put("realtimeInput", JSONObject().apply {
@@ -478,6 +519,8 @@ object GeminiLiveSession {
 
     fun stop() {
         _isConnected.value = false
+        _isMuted.value = false
+        _isSpeaking.value = false
         try { recordJob?.cancel() } catch (_: Exception) {}
         try { echoCanceler?.release(); echoCanceler = null } catch (_: Exception) {}
         try { noiseSuppressor?.release(); noiseSuppressor = null } catch (_: Exception) {}
@@ -489,6 +532,7 @@ object GeminiLiveSession {
         webSocket = null
         disableFullDuplexBluetooth()
     }
+
     private fun runTermuxDirect(comando: String): String {
         return try {
             val url = java.net.URL("http://127.0.0.1:8080")
@@ -509,6 +553,4 @@ object GeminiLiveSession {
             "Erro ao conectar no Termux (127.0.0.1:8080): ${e.message}"
         }
     }
-    
-        
 }
