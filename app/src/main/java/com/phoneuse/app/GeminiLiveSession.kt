@@ -31,6 +31,7 @@ import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 object GeminiLiveSession {
@@ -43,7 +44,12 @@ object GeminiLiveSession {
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking
 
+    private val _liveTranscript = MutableStateFlow("")
+    val liveTranscript: StateFlow<String> = _liveTranscript
+
     private var lastSpeechEndMs = 0L
+    private val audioQueue = LinkedBlockingQueue<ByteArray>()
+    private var playbackJob: Job? = null
 
     private var webSocket: WebSocket? = null
     private var audioRecord: AudioRecord? = null
@@ -169,6 +175,7 @@ object GeminiLiveSession {
                                 })
                             })
                         })
+                        put("outputAudioTranscription", JSONObject())
                         put("systemInstruction", JSONObject().apply {
                             put("parts", JSONArray().apply {
                                 put(JSONObject().apply { put("text", sysText) })
@@ -354,35 +361,44 @@ object GeminiLiveSession {
             }
 
             val serverContent = root.optJSONObject("serverContent") ?: return
+            val outTrans = serverContent.optJSONObject("outputTranscription")?.optString("text").orEmpty()
+            if (outTrans.isNotEmpty()) {
+                _liveTranscript.value = _liveTranscript.value + outTrans
+            }
             if (serverContent.optBoolean("turnComplete", false)) {
                 _isSpeaking.value = false
                 lastSpeechEndMs = System.currentTimeMillis()
+                val finalLine = _liveTranscript.value.trim()
+                if (finalLine.isNotEmpty()) {
+                    _liveTranscript.value = "$finalLine\n"
+                }
             }
             if (serverContent.optBoolean("interrupted", false)) {
-                if (!_isMuted.value && System.currentTimeMillis() - lastSpeechEndMs > 800L && !_isSpeaking.value) {
-                    audioTrack?.pause()
-                    audioTrack?.flush()
-                    audioTrack?.play()
-                }
                 return
             }
             val modelTurn = serverContent.optJSONObject("modelTurn") ?: return
             val parts = modelTurn.optJSONArray("parts") ?: return
             for (i in 0 until parts.length()) {
-                val inlineData = parts.getJSONObject(i).optJSONObject("inlineData") ?: continue
+                val part = parts.getJSONObject(i)
+                val partText = part.optString("text")
+                if (partText.isNotEmpty()) {
+                    _liveTranscript.value = _liveTranscript.value + partText
+                }
+                val inlineData = part.optJSONObject("inlineData") ?: continue
                 val mime = inlineData.optString("mimeType")
                 val b64 = inlineData.optString("data")
                 if (mime.startsWith("audio/pcm") && b64.isNotBlank()) {
                     _isSpeaking.value = true
                     lastSpeechEndMs = System.currentTimeMillis()
                     val pcmBytes = Base64.decode(b64, Base64.DEFAULT)
-                    audioTrack?.write(pcmBytes, 0, pcmBytes.size)
+                    audioQueue.offer(pcmBytes)
                 }
             }
         } catch (_: Exception) {}
     }
 
     private fun setupAudioTrack(context: Context) {
+        audioQueue.clear()
         val minBuf = AudioTrack.getMinBufferSize(24000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val savedVol = getSavedVolume(context)
         audioTrack = AudioTrack.Builder()
@@ -399,13 +415,20 @@ object GeminiLiveSession {
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build()
             )
-            .setBufferSizeInBytes(minBuf * 6)
+            .setBufferSizeInBytes(minBuf * 8)
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build().apply {
                 activeCommDevice?.let { runCatching { preferredDevice = it } }
                 setVolume(savedVol)
                 play()
             }
+        playbackJob?.cancel()
+        playbackJob = CoroutineScope(Dispatchers.IO).launch {
+            while (isActive && _isConnected.value) {
+                val chunk = audioQueue.poll(100, TimeUnit.MILLISECONDS) ?: continue
+                runCatching { audioTrack?.write(chunk, 0, chunk.size) }
+            }
+        }
     }
 
         @SuppressLint("MissingPermission")
@@ -522,6 +545,9 @@ object GeminiLiveSession {
         _isMuted.value = false
         _isSpeaking.value = false
         try { recordJob?.cancel() } catch (_: Exception) {}
+        try { playbackJob?.cancel() } catch (_: Exception) {}
+        audioQueue.clear()
+        _liveTranscript.value = ""
         try { echoCanceler?.release(); echoCanceler = null } catch (_: Exception) {}
         try { noiseSuppressor?.release(); noiseSuppressor = null } catch (_: Exception) {}
         try { audioRecord?.stop(); audioRecord?.release() } catch (_: Exception) {}
