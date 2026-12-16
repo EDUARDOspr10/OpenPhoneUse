@@ -169,6 +169,7 @@ fun ChatScreen(
     }
     val liveCallOn by GeminiLiveSession.isConnected.collectAsState()
     val liveMuted by GeminiLiveSession.isMuted.collectAsState()
+    val liveTranscript by GeminiLiveSession.liveTranscript.collectAsState()
     val lastMsg = messages.lastOrNull()
     LaunchedEffect(lastMsg?.id, live) {
         if (!live && !liveCallOn && lastMsg != null && lastMsg.role == MessageRole.ASSISTANT && lastMsg.text.isNotBlank()) {
@@ -242,6 +243,23 @@ fun ChatScreen(
                     modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
                 )
             }
+                if (liveTranscript.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(androidx.compose.ui.graphics.Color(0xFF1E293B))
+                        .padding(10.dp)
+                ) {
+                    Text(
+                        text = "Giovanna: ${liveTranscript.trim().takeLast(350)}",
+                        color = androidx.compose.ui.graphics.Color.White,
+                        fontSize = 13.sp
+                    )
+                }
+                }
+                
                 }
                 
             
