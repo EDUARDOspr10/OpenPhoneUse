@@ -168,23 +168,29 @@ fun ChatScreen(
         }
     }
     val liveCallOn by GeminiLiveSession.isConnected.collectAsState()
+    val liveMuted by GeminiLiveSession.isMuted.collectAsState()
     val lastMsg = messages.lastOrNull()
     LaunchedEffect(lastMsg?.id, live) {
         if (!live && !liveCallOn && lastMsg != null && lastMsg.role == MessageRole.ASSISTANT && lastMsg.text.isNotBlank()) {
             GiovannaSpeaker.speak(context, lastMsg.text)
         }
     }
-    
-    
- 
+
     fun submit() {
         val t = input.text
         if (t.isBlank() && pending.isEmpty()) return
+        if (liveCallOn && t.isNotBlank() && pending.isEmpty()) {
+            GeminiLiveSession.sendTextInCall(t)
+            onInput(TextFieldValue(""))
+            attachOpen = false
+            return
+        }
         when {
             vm.send(t) -> {
                 onInput(TextFieldValue(""))
                 attachOpen = false
             }
+            
             pending.isNotEmpty() && (running || card != null) ->
                 Toast.makeText(context, tr("You can send photos and files when the current task finishes", "사진과 파일은 지금 작업이 끝나면 보낼 수 있어요"), Toast.LENGTH_SHORT).show()
             runningHere -> Toast.makeText(context, tr("Your instruction is still here. Try Send again when the task finishes.", "지시가 입력창에 남아 있어요. 작업이 끝나면 다시 보내 주세요."), Toast.LENGTH_SHORT).show()
@@ -211,7 +217,7 @@ fun ChatScreen(
                 activity?.volumeControlStream = android.media.AudioManager.USE_DEFAULT_STREAM_TYPE
             }
                     }
-            if (liveCallOn) {
+                if (liveCallOn) {
             var callVol by remember { mutableStateOf(GeminiLiveSession.getSavedVolume(context)) }
             Row(
                 modifier = Modifier
@@ -219,6 +225,12 @@ fun ChatScreen(
                     .padding(horizontal = 16.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                androidx.compose.material3.FilterChip(
+                    selected = liveMuted,
+                    onClick = { GeminiLiveSession.toggleMute() },
+                    label = { Text(if (liveMuted) "Mic Mutado" else "Mutar Mic", fontSize = 12.sp) }
+                )
+                Spacer(Modifier.width(8.dp))
                 Text("Vol:", fontSize = 12.sp, color = c.textSub)
                 androidx.compose.material3.Slider(
                     value = callVol,
@@ -230,7 +242,8 @@ fun ChatScreen(
                     modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
                 )
             }
-            }
+                }
+                
             
         val watchingOn by MessageWatcher.isWatching.collectAsState()
             Row(
