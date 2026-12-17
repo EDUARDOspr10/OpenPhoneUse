@@ -169,13 +169,20 @@ fun ChatScreen(
     }
     val liveCallOn by GeminiLiveSession.isConnected.collectAsState()
     val liveMuted by GeminiLiveSession.isMuted.collectAsState()
+    val livePaused by GeminiLiveSession.isPaused.collectAsState()
+    val liveStatus by GeminiLiveSession.connectionStatus.collectAsState()
+    val liveTokens by GeminiLiveSession.liveTokens.collectAsState()
     val liveTranscript by GeminiLiveSession.liveTranscript.collectAsState()
     val lastMsg = messages.lastOrNull()
-    LaunchedEffect(lastMsg?.id, live) {
-        if (!live && !liveCallOn && lastMsg != null && lastMsg.role == MessageRole.ASSISTANT && lastMsg.text.isNotBlank()) {
+    LaunchedEffect(lastMsg?.id, live, liveCallOn) {
+        if (!live && !liveCallOn && !GeminiLiveSession.isConnected.value && lastMsg != null && lastMsg.role == MessageRole.ASSISTANT && lastMsg.text.isNotBlank()) {
+            com.phoneuse.app.AppDebugLog.log("TTS", "Voz Neural lendo resposta (${lastMsg.text.length} chars)")
             GiovannaSpeaker.speak(context, lastMsg.text)
+        } else if (liveCallOn && lastMsg != null && lastMsg.role == MessageRole.ASSISTANT) {
+            com.phoneuse.app.AppDebugLog.log("TTS_BLOCKED", "Voz Neural bloqueada durante Chamada Ao Vivo")
         }
     }
+
 
     fun submit() {
         val t = input.text
@@ -218,8 +225,30 @@ fun ChatScreen(
                 activity?.volumeControlStream = android.media.AudioManager.USE_DEFAULT_STREAM_TYPE
             }
                     }
-                if (liveCallOn) {
+        if (liveCallOn) {
             var callVol by remember { mutableStateOf(GeminiLiveSession.getSavedVolume(context)) }
+            val (inTok, outTok, totTok) = liveTokens
+            val estOut = if (outTok > 0) outTok else (liveTranscript.length / 4)
+            val estTot = if (totTok > 0) totTok else (inTok + estOut)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Status: $liveStatus",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = c.text,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "Tokens: ${inTok}↑ ${estOut}↓ (${estTot})",
+                    fontSize = 11.sp,
+                    color = androidx.compose.ui.graphics.Color(0xFF38BDF8)
+                )
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -229,7 +258,13 @@ fun ChatScreen(
                 androidx.compose.material3.FilterChip(
                     selected = liveMuted,
                     onClick = { GeminiLiveSession.toggleMute() },
-                    label = { Text(if (liveMuted) "Mic Mutado" else "Mutar Mic", fontSize = 12.sp) }
+                    label = { Text(if (liveMuted) "Mic Mutado" else "Mutar Mic", fontSize = 11.sp) }
+                )
+                Spacer(Modifier.width(6.dp))
+                androidx.compose.material3.FilterChip(
+                    selected = livePaused,
+                    onClick = { GeminiLiveSession.togglePause() },
+                    label = { Text(if (livePaused) "Retomar" else "Pausar", fontSize = 11.sp) }
                 )
                 Spacer(Modifier.width(8.dp))
                 Text("Vol:", fontSize = 12.sp, color = c.textSub)
@@ -243,6 +278,7 @@ fun ChatScreen(
                     modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
                 )
             }
+
                 if (liveTranscript.isNotBlank()) {
                 Box(
                     modifier = Modifier
@@ -621,6 +657,57 @@ fun ChatScreen(
                     modifier = Modifier.padding(horizontal = 12.dp)
                 )
             }
+            var showLogsDialog by remember { mutableStateOf(false) }
+            FloatingActionButton(
+                onClick = { showLogsDialog = true },
+                modifier = Modifier.padding(start = 8.dp)
+            ) {
+                Text(
+                    text = "Logs",
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+            }
+
+            if (showLogsDialog) {
+                val currentLogs by com.phoneuse.app.AppDebugLog.logText.collectAsState()
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { showLogsDialog = false },
+                    title = { Text("Diagnóstico & Logs Ao Vivo") },
+                    text = {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 360.dp)
+                                .verticalScroll(rememberScrollState())
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(androidx.compose.ui.graphics.Color(0xFF0F172A))
+                                .padding(10.dp)
+                        ) {
+                            Text(
+                                text = currentLogs,
+                                color = androidx.compose.ui.graphics.Color(0xFF38BDF8),
+                                fontSize = 11.sp
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(
+                            onClick = { com.phoneuse.app.AppDebugLog.copyToClipboard(context) }
+                        ) { Text("Copiar Log") }
+                    },
+                    dismissButton = {
+                        Row {
+                            androidx.compose.material3.TextButton(
+                                onClick = { com.phoneuse.app.AppDebugLog.clear() }
+                            ) { Text("Limpar") }
+                            androidx.compose.material3.TextButton(
+                                onClick = { showLogsDialog = false }
+                            ) { Text("Fechar") }
+                        }
+                    }
+                )
+            }
+
 
             if (showConnectorsDialog) {
                 var connList by remember {
