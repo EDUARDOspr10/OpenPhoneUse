@@ -38,8 +38,14 @@ object GeminiLiveSession {
     private val _isConnected = MutableStateFlow(false)
     val isConnected: StateFlow<Boolean> = _isConnected
 
+    private val _connectionStatus = MutableStateFlow("Desconectado")
+    val connectionStatus: StateFlow<String> = _connectionStatus
+
     private val _isMuted = MutableStateFlow(false)
     val isMuted: StateFlow<Boolean> = _isMuted
+
+    private val _isPaused = MutableStateFlow(false)
+    val isPaused: StateFlow<Boolean> = _isPaused
 
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking
@@ -47,9 +53,16 @@ object GeminiLiveSession {
     private val _liveTranscript = MutableStateFlow("")
     val liveTranscript: StateFlow<String> = _liveTranscript
 
+    private val _liveTokens = MutableStateFlow(Triple(0, 0, 0))
+    val liveTokens: StateFlow<Triple<Int, Int, Int>> = _liveTokens
+
     private var lastSpeechEndMs = 0L
+    private var lastTurnBuffer = StringBuilder()
     private val audioQueue = LinkedBlockingQueue<ByteArray>()
     private var playbackJob: Job? = null
+    private var reconnectJob: Job? = null
+    private var reconnectAttempts = 0
+    private var manualStop = false
 
     private var webSocket: WebSocket? = null
     private var audioRecord: AudioRecord? = null
@@ -65,15 +78,48 @@ object GeminiLiveSession {
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.SECONDS)
+        .pingInterval(10, TimeUnit.SECONDS)
         .build()
 
     fun toggleMute() {
         _isMuted.value = !_isMuted.value
+        AppDebugLog.log("LIVE_MIC", "Mic mutado = ${_isMuted.value}")
+    }
+
+    fun togglePause() {
+        val next = !_isPaused.value
+        _isPaused.value = next
+        if (next) {
+            audioQueue.clear()
+            runCatching { audioTrack?.pause(); audioTrack?.flush() }
+            AppDebugLog.log("LIVE_PAUSE", "Chamada pausada")
+        } else {
+            runCatching { audioTrack?.play() }
+            AppDebugLog.log("LIVE_PAUSE", "Chamada retomada")
+        }
+    }
+
+    private fun appendPermanentCallMemory(context: Context?, line: String) {
+        val ctx = context ?: appContext ?: return
+        val clean = line.trim()
+        if (clean.isBlank()) return
+        val prefs = ctx.applicationContext.getSharedPreferences("live_voice_prefs", Context.MODE_PRIVATE)
+        val prev = prefs.getString("permanent_call_history", "").orEmpty()
+        val updated = (prev + "\n" + clean).trim().takeLast(6000)
+        prefs.edit().putString("permanent_call_history", updated).apply()
+    }
+
+    private fun getPermanentCallMemory(context: Context): String {
+        return context.applicationContext.getSharedPreferences("live_voice_prefs", Context.MODE_PRIVATE)
+            .getString("permanent_call_history", "").orEmpty().trim()
     }
 
     fun sendTextInCall(text: String): Boolean {
         val ws = webSocket ?: return false
         if (!_isConnected.value || text.isBlank()) return false
+        if (_isPaused.value) togglePause()
+        appendPermanentCallMemory(appContext, "Eduardo: ${text.trim()}")
+        AppDebugLog.log("LIVE_TX_TEXT", "Texto enviado na chamada: ${text.trim().take(80)}")
         val msg = JSONObject().apply {
             put("clientContent", JSONObject().apply {
                 put("turns", JSONArray().apply {
@@ -122,19 +168,23 @@ object GeminiLiveSession {
             stop()
             Toast.makeText(context, "Chamada ao vivo encerrada", Toast.LENGTH_SHORT).show()
         } else {
+            reconnectAttempts = 0
             start(context, onPhoneCommand)
         }
     }
 
     @SuppressLint("MissingPermission")
     fun start(context: Context, onPhoneCommand: (String) -> Unit) {
-        stop()
+        cleanupSocketAndAudio(keepMemory = true)
+        manualStop = false
         val ctx = context.applicationContext
         appContext = ctx
         phoneCommandCallback = onPhoneCommand
 
         val apiKey = getLiveApiKey(ctx)
         if (apiKey.isBlank()) {
+            _connectionStatus.value = "Sem Chave API"
+            AppDebugLog.log("LIVE_ERR", "Sem chave Gemini configurada")
             Toast.makeText(context, "Cole sua chave do Gemini no botão Voz!", Toast.LENGTH_LONG).show()
             return
         }
@@ -143,7 +193,8 @@ object GeminiLiveSession {
         enableFullDuplexBluetooth(ctx)
         setupAudioTrack(ctx)
         _isConnected.value = true
-        Toast.makeText(context, "Conectando voz + ferramentas...", Toast.LENGTH_SHORT).show()
+        _connectionStatus.value = if (reconnectAttempts > 0) "Reconectando (${reconnectAttempts}/3)... 🟡" else "Conectando... 🟡"
+        AppDebugLog.log("LIVE_START", "Abrindo WebSocket (tentativa=${reconnectAttempts + 1})")
 
         val host = listOf("generativelanguage", "googleapis", "com").joinToString(".")
         val wsUrl = "wss://$host/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$apiKey"
@@ -151,7 +202,11 @@ object GeminiLiveSession {
         val request = Request.Builder().url(wsUrl).build()
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
+                reconnectAttempts = 0
+                _connectionStatus.value = "Online 🟢"
+                AppDebugLog.log("LIVE_WS", "WebSocket conectado (HTTP ${response.code})")
                 val habitsBlock = GiovannaHabits.getPromptBlock()
+                val pastCallMemory = getPermanentCallMemory(ctx)
                 val sysText = buildString {
                     append("Você é a Giovanna, assistente pessoal do Eduardo. Fale de forma natural, calorosa, direta e em português do Brasil. ")
                     append("Você TEM acesso real ao Termux, ao celular, à internet, às notificações e à memória permanente através das suas ferramentas (termux_run, executar_tarefa_celular, save_habit, preview_3d_file, web_search e reply_notification). ")
@@ -159,6 +214,10 @@ object GeminiLiveSession {
                     append("APRENDIZADO CONTÍNUO: Quando o Eduardo ensinar algo novo, corrigir um procedimento ou definir uma preferência, use `save_habit` automaticamente para lembrar nas próximas conversas. ")
                     append("TRAVA PREVENTIVA OBRIGATÓRIA: Se o Eduardo falar algo no calor do momento ou pedir algo que possa causar dor de cabeça depois (apagar arquivos/pastas com rm, sobrescrever projetos prontos sem backup, encerrar processos críticos, enviar mensagens externas, ações financeiras ou apagar/contradizer memórias), NÃO execute ainda — explique o risco em uma frase curta e pergunte se ele confirma antes de chamar a ferramenta.")
                     append(habitsBlock)
+                    if (pastCallMemory.isNotBlank()) {
+                        append("\n\nMEMÓRIA PERMANENTE DAS CHAMADAS AO VIVO ANTERIORES (lembre-se para sempre do que já conversamos):\n")
+                        append(pastCallMemory)
+                    }
                 }
 
                 val toolsArray = buildToolsArray()
@@ -196,21 +255,40 @@ object GeminiLiveSession {
             }
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
-                CoroutineScope(Dispatchers.Main).launch {
-                    Toast.makeText(ctx, "Falha na chamada ao vivo: ${t.message}", Toast.LENGTH_LONG).show()
-                    stop()
-                }
+                AppDebugLog.log("LIVE_ERR", "Falha WS: ${t.javaClass.simpleName} - ${t.message} (HTTP=${response?.code})")
+                scheduleAutoReconnect(ctx, t.message ?: "Erro de rede")
             }
 
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
-                CoroutineScope(Dispatchers.Main).launch {
-                    if (reason.isNotBlank()) {
-                        Toast.makeText(ctx, "Chamada encerrada ($code): $reason", Toast.LENGTH_LONG).show()
-                    }
-                    stop()
+                AppDebugLog.log("LIVE_WS", "WS fechado: code=$code reason='$reason'")
+                if (!manualStop && code != 1000) {
+                    scheduleAutoReconnect(ctx, reason.ifBlank { "Conexão encerrada ($code)" })
+                } else {
+                    CoroutineScope(Dispatchers.Main).launch { stop() }
                 }
             }
         })
+    }
+
+    private fun scheduleAutoReconnect(ctx: Context, errorMsg: String) {
+        if (manualStop) return
+        val cb = phoneCommandCallback ?: return
+        if (reconnectAttempts < 3) {
+            reconnectAttempts++
+            _connectionStatus.value = "Reconectando ($reconnectAttempts/3)... 🟡"
+            AppDebugLog.log("LIVE_RECONNECT", "Agendando tentativa $reconnectAttempts em 1.5s ($errorMsg)")
+            reconnectJob?.cancel()
+            reconnectJob = CoroutineScope(Dispatchers.Main).launch {
+                delay(1500L)
+                if (!manualStop) start(ctx, cb)
+            }
+        } else {
+            _connectionStatus.value = "Falha de Conexão 🔴"
+            CoroutineScope(Dispatchers.Main).launch {
+                Toast.makeText(ctx, "Falha na chamada ao vivo: $errorMsg", Toast.LENGTH_LONG).show()
+                stop()
+            }
+        }
     }
 
         private fun buildToolsArray(): JSONArray {
@@ -287,15 +365,24 @@ object GeminiLiveSession {
                 })
             })
         }
-        }
+    }
 
             private fun handleServerJson(raw: String) {
         try {
             val root = JSONObject(raw)
+            val usage = root.optJSONObject("usageMetadata")
+            if (usage != null) {
+                val promptTok = usage.optInt("promptTokenCount", _liveTokens.value.first)
+                val outTok = usage.optInt("responseTokenCount", _liveTokens.value.second)
+                val totalTok = usage.optInt("totalTokenCount", promptTok + outTok)
+                _liveTokens.value = Triple(promptTok, outTok, totalTok)
+            }
+
             if (root.has("setupComplete")) {
+                AppDebugLog.log("LIVE_SETUP", "setupComplete recebido")
                 CoroutineScope(Dispatchers.Main).launch {
                     appContext?.let { enableFullDuplexBluetooth(it) }
-                    delay(450L)
+                    delay(200L)
                     activeCommDevice?.let { dev ->
                         runCatching { audioTrack?.preferredDevice = dev }
                     }
@@ -329,6 +416,7 @@ object GeminiLiveSession {
                             val id = call.optString("id")
                             val name = call.optString("name")
                             val args = call.optJSONObject("args") ?: JSONObject()
+                            AppDebugLog.log("LIVE_TOOL", "Ferramenta: $name args=${args.toString().take(120)}")
                             val resultText = when (name) {
                                 "termux_run" -> runTermuxDirect(args.optString("comando"))
                                 "save_habit" -> GiovannaHabits.addHabit(args.optString("regra"), appContext)
@@ -364,44 +452,53 @@ object GeminiLiveSession {
             val outTrans = serverContent.optJSONObject("outputTranscription")?.optString("text").orEmpty()
             if (outTrans.isNotEmpty()) {
                 _liveTranscript.value = _liveTranscript.value + outTrans
+                lastTurnBuffer.append(outTrans)
             }
             if (serverContent.optBoolean("turnComplete", false)) {
                 _isSpeaking.value = false
                 lastSpeechEndMs = System.currentTimeMillis()
+                val spoken = lastTurnBuffer.toString().trim()
+                lastTurnBuffer.setLength(0)
+                if (spoken.isNotEmpty()) {
+                    appendPermanentCallMemory(appContext, "Giovanna: $spoken")
+                }
+                AppDebugLog.log("LIVE_TURN", "Turno concluído")
                 val finalLine = _liveTranscript.value.trim()
                 if (finalLine.isNotEmpty()) {
                     _liveTranscript.value = "$finalLine\n"
                 }
             }
             if (serverContent.optBoolean("interrupted", false)) {
+                AppDebugLog.log("LIVE_AUDIO", "Sinal interrupted ignorado")
                 return
             }
             val modelTurn = serverContent.optJSONObject("modelTurn") ?: return
             val parts = modelTurn.optJSONArray("parts") ?: return
             for (i in 0 until parts.length()) {
                 val part = parts.getJSONObject(i)
-                val partText = part.optString("text")
-                if (partText.isNotEmpty()) {
-                    _liveTranscript.value = _liveTranscript.value + partText
-                }
                 val inlineData = part.optJSONObject("inlineData") ?: continue
                 val mime = inlineData.optString("mimeType")
                 val b64 = inlineData.optString("data")
-                if (mime.startsWith("audio/pcm") && b64.isNotBlank()) {
+                if (mime.startsWith("audio/pcm") && b64.isNotBlank() && !_isPaused.value) {
+                    if (!_isSpeaking.value) {
+                        AppDebugLog.log("LIVE_AUDIO", "Iniciando fala")
+                    }
                     _isSpeaking.value = true
                     lastSpeechEndMs = System.currentTimeMillis()
                     val pcmBytes = Base64.decode(b64, Base64.DEFAULT)
                     audioQueue.offer(pcmBytes)
                 }
             }
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            AppDebugLog.log("LIVE_PARSE_ERR", "Erro JSON: ${e.message}")
+        }
     }
 
     private fun setupAudioTrack(context: Context) {
         audioQueue.clear()
         val minBuf = AudioTrack.getMinBufferSize(24000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val savedVol = getSavedVolume(context)
-        audioTrack = AudioTrack.Builder()
+        val builder = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
@@ -415,18 +512,34 @@ object GeminiLiveSession {
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build()
             )
-            .setBufferSizeInBytes(minBuf * 8)
+            .setBufferSizeInBytes(minBuf * 2)
             .setTransferMode(AudioTrack.MODE_STREAM)
-            .build().apply {
-                activeCommDevice?.let { runCatching { preferredDevice = it } }
-                setVolume(savedVol)
-                play()
-            }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+        }
+
+        audioTrack = builder.build().apply {
+            activeCommDevice?.let { runCatching { preferredDevice = it } }
+            setVolume(savedVol)
+            play()
+        }
         playbackJob?.cancel()
         playbackJob = CoroutineScope(Dispatchers.IO).launch {
             while (isActive && _isConnected.value) {
-                val chunk = audioQueue.poll(100, TimeUnit.MILLISECONDS) ?: continue
-                runCatching { audioTrack?.write(chunk, 0, chunk.size) }
+                val chunk = audioQueue.poll(20, TimeUnit.MILLISECONDS)
+                if (chunk == null) {
+                    if (_isSpeaking.value && System.currentTimeMillis() - lastSpeechEndMs > 3000L) {
+                        _isSpeaking.value = false
+                        AppDebugLog.log("LIVE_WATCHDOG", "Fala destravada após 3s de silêncio")
+                    }
+                    continue
+                }
+                val written = runCatching { audioTrack?.write(chunk, 0, chunk.size) ?: -1 }.getOrElse { -1 }
+                if (written < 0) {
+                    AppDebugLog.log("LIVE_TRACK_ERR", "AudioTrack falhou ($written), reiniciando")
+                    runCatching { audioTrack?.play() }
+                }
             }
         }
     }
@@ -463,7 +576,7 @@ object GeminiLiveSession {
             while (isActive && _isConnected.value) {
                 val read = audioRecord?.read(buffer, 0, buffer.size) ?: -1
                 val suppressEcho = _isSpeaking.value || (System.currentTimeMillis() - lastSpeechEndMs < 450L)
-                if (read > 0 && !_isMuted.value && !suppressEcho) {
+                if (read > 0 && !_isMuted.value && !_isPaused.value && !suppressEcho) {
                     val b64 = Base64.encodeToString(buffer, 0, read, Base64.NO_WRAP)
                     val chunk = JSONObject().apply {
                         put("realtimeInput", JSONObject().apply {
@@ -540,14 +653,15 @@ object GeminiLiveSession {
         }
     }
 
-    fun stop() {
-        _isConnected.value = false
-        _isMuted.value = false
-        _isSpeaking.value = false
+    private fun cleanupSocketAndAudio(keepMemory: Boolean) {
+        val leftover = lastTurnBuffer.toString().trim()
+        if (leftover.isNotEmpty()) {
+            appendPermanentCallMemory(appContext, "Giovanna: $leftover")
+        }
+        lastTurnBuffer.setLength(0)
         try { recordJob?.cancel() } catch (_: Exception) {}
         try { playbackJob?.cancel() } catch (_: Exception) {}
         audioQueue.clear()
-        _liveTranscript.value = ""
         try { echoCanceler?.release(); echoCanceler = null } catch (_: Exception) {}
         try { noiseSuppressor?.release(); noiseSuppressor = null } catch (_: Exception) {}
         try { audioRecord?.stop(); audioRecord?.release() } catch (_: Exception) {}
@@ -556,6 +670,21 @@ object GeminiLiveSession {
         audioTrack = null
         try { webSocket?.close(1000, "Ended") } catch (_: Exception) {}
         webSocket = null
+        if (!keepMemory) {
+            _liveTranscript.value = ""
+            _liveTokens.value = Triple(0, 0, 0)
+        }
+    }
+
+    fun stop() {
+        manualStop = true
+        try { reconnectJob?.cancel() } catch (_: Exception) {}
+        cleanupSocketAndAudio(keepMemory = false)
+        _isConnected.value = false
+        _connectionStatus.value = "Desconectado"
+        _isMuted.value = false
+        _isPaused.value = false
+        _isSpeaking.value = false
         disableFullDuplexBluetooth()
     }
 
