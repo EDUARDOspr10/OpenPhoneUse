@@ -76,10 +76,11 @@ object GeminiLiveSession {
     private var activeCommDevice: AudioDeviceInfo? = null
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.SECONDS)
-        .pingInterval(10, TimeUnit.SECONDS)
+        .pingInterval(30, TimeUnit.SECONDS)
         .build()
+        
 
     fun toggleMute() {
         _isMuted.value = !_isMuted.value
