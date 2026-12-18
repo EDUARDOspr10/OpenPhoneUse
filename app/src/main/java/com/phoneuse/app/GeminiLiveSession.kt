@@ -99,7 +99,7 @@ object GeminiLiveSession {
         }
     }
 
-    private fun appendPermanentCallMemory(context: Context?, line: String) {
+        private fun appendPermanentCallMemory(context: Context?, line: String) {
         val ctx = context ?: appContext ?: return
         val clean = line.trim()
         if (clean.isBlank()) return
@@ -136,7 +136,7 @@ object GeminiLiveSession {
         return ws.send(msg.toString())
     }
 
-        fun saveLiveApiKey(context: Context, key: String) {
+    fun saveLiveApiKey(context: Context, key: String) {
         context.applicationContext.getSharedPreferences("live_voice_prefs", Context.MODE_PRIVATE)
             .edit().putString("gemini_key", key.trim()).apply()
     }
@@ -173,7 +173,7 @@ object GeminiLiveSession {
         }
     }
 
-    @SuppressLint("MissingPermission")
+        @SuppressLint("MissingPermission")
     fun start(context: Context, onPhoneCommand: (String) -> Unit) {
         cleanupSocketAndAudio(keepMemory = true)
         manualStop = false
@@ -193,7 +193,7 @@ object GeminiLiveSession {
         enableFullDuplexBluetooth(ctx)
         setupAudioTrack(ctx)
         _isConnected.value = true
-        _connectionStatus.value = if (reconnectAttempts > 0) "Reconectando (${reconnectAttempts}/3)... 🟡" else "Conectando... 🟡"
+        _connectionStatus.value = if (reconnectAttempts > 0) "Reconectando ($reconnectAttempts/3)... 🟡" else "Conectando... 🟡"
         AppDebugLog.log("LIVE_START", "Abrindo WebSocket (tentativa=${reconnectAttempts + 1})")
 
         val host = listOf("generativelanguage", "googleapis", "com").joinToString(".")
@@ -420,7 +420,10 @@ object GeminiLiveSession {
                             val resultText = when (name) {
                                 "termux_run" -> runTermuxDirect(args.optString("comando"))
                                 "save_habit" -> GiovannaHabits.addHabit(args.optString("regra"), appContext)
-                                "preview_3d_file" -> GiovannaConnectors.openLocalPreview(args.optString("file_path"))
+                                "preview_3d_file" -> {
+                                    val cleanPath = args.optString("file_path").replace("\\/", "/").trim()
+                                    GiovannaConnectors.openLocalPreview(cleanPath)
+                                }
                                 "web_search", "reply_notification", "executar_tarefa_celular" -> {
                                     val t = when (name) {
                                         "web_search" -> "Pesquisar na internet: ${args.optString("query")}"
@@ -529,12 +532,13 @@ object GeminiLiveSession {
             while (isActive && _isConnected.value) {
                 val chunk = audioQueue.poll(20, TimeUnit.MILLISECONDS)
                 if (chunk == null) {
-                    if (_isSpeaking.value && System.currentTimeMillis() - lastSpeechEndMs > 3000L) {
+                    if (_isSpeaking.value && System.currentTimeMillis() - lastSpeechEndMs > 5000L) {
                         _isSpeaking.value = false
-                        AppDebugLog.log("LIVE_WATCHDOG", "Fala destravada após 3s de silêncio")
+                        AppDebugLog.log("LIVE_WATCHDOG", "Fala destravada após 5s de silêncio")
                     }
                     continue
                 }
+                lastSpeechEndMs = System.currentTimeMillis()
                 val written = runCatching { audioTrack?.write(chunk, 0, chunk.size) ?: -1 }.getOrElse { -1 }
                 if (written < 0) {
                     AppDebugLog.log("LIVE_TRACK_ERR", "AudioTrack falhou ($written), reiniciando")
@@ -544,7 +548,7 @@ object GeminiLiveSession {
         }
     }
 
-        @SuppressLint("MissingPermission")
+    @SuppressLint("MissingPermission")
     private fun startMicStreaming(ws: WebSocket) {
         val sampleRate = 16000
         val minBuf = AudioRecord.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -709,3 +713,4 @@ object GeminiLiveSession {
         }
     }
 }
+
