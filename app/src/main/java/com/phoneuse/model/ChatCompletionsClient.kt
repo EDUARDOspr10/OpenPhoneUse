@@ -30,12 +30,6 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
-/**
- * An OpenAI-compatible Chat Completions backend: xAI (Grok), Google AI Studio (Gemini) and any server the user
- * enters ([com.phoneuse.app.AuthMode.COMPATIBLE]); a blank API key sends no Authorization header (local servers).
- * Streams text, function tools and images; no hosted web search ([ModelOptions.webSearch] and [ModelOptions.fast]
- * are ignored). Gemini's thought signatures ride on each call's [InputItem.FunctionCall.extra].
- */
 class ChatCompletionsClient(
     private val endpoint: Endpoint,
     private val apiKey: String,
@@ -43,15 +37,11 @@ class ChatCompletionsClient(
     private val http: OkHttpClient,
 ) : ModelClient {
 
-    /** [baseUrl] ends with a slash; `chat/completions` and `models` are relative to it. */
     data class Endpoint(val baseUrl: String, val unauthorizedMessage: String)
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    /** Which response each call came from, so a turn's calls go back as one assistant message. */
     private val callTurn = ConcurrentHashMap<String, Int>()
-
-    /** `reasoning_content` streamed with a turn's calls (Kimi, MiniMax, DeepSeek), keyed by call id. */
     private val callReasoning = ConcurrentHashMap<String, String>()
     private val turns = AtomicInteger()
 
@@ -63,16 +53,20 @@ class ChatCompletionsClient(
     ): ModelTurn {
         var effort = options.effort.takeIf { effortKey() !in noEffort }
         var usage = endpoint.baseUrl !in noStreamOptions
+        var sendTools = tools.isNotEmpty() && effortKey() !in noTools
         while (true) {
             try {
-                return send(body(instructions, input, tools, effort, usage), onTextDelta)
+                return send(body(instructions, input, if (sendTools) tools else emptyList(), effort, usage), onTextDelta)
             } catch (e: ModelException) {
-                // Some models take no reasoning_effort, and some servers no stream_options (CLOVA Studio, or SambaNova
-                // refusing what it does not know): drop what the refusal names for the rest of the session, try again.
                 if (e.status != 400) throw e
                 val dropEffort = effort != null && rejectsEffort(e.message)
                 val dropUsage = usage && rejectsStreamOptions(e.message)
-                if (!dropEffort && !dropUsage) throw e
+                val dropTools = sendTools && (e.message?.contains("does not support tools", ignoreCase = true) == true)
+                if (!dropEffort && !dropUsage && !dropTools) throw e
+                if (dropTools) {
+                    noTools += effortKey()
+                    sendTools = false
+                }
                 if (dropEffort) {
                     noEffort += effortKey()
                     effort = null
@@ -85,7 +79,7 @@ class ChatCompletionsClient(
         }
     }
 
-    internal fun body(instructions: String, input: List<InputItem>, tools: List<ToolSpec>, effort: String?, usage: Boolean = true): String =
+        internal fun body(instructions: String, input: List<InputItem>, tools: List<ToolSpec>, effort: String?, usage: Boolean = true): String =
         buildJsonObject {
             put("model", options.model)
             put("messages", messages(instructions, input))
@@ -108,7 +102,6 @@ class ChatCompletionsClient(
             when (message) {
                 is Conversation.Assistant -> add(assistant(message))
                 is Conversation.User -> {
-                    // Tool messages answer the calls first; images cannot go in them, so they follow as a user message.
                     for (r in message.results) {
                         add(buildJsonObject {
                             put("role", "tool")
@@ -126,7 +119,6 @@ class ChatCompletionsClient(
         put("role", "assistant")
         val text = message.texts.joinToString("\n\n")
         if (text.isEmpty()) put("content", null as String?) else put("content", text)
-        // The reasoning the server streamed with these calls; its thinking mode refuses the round trip without it.
         message.calls.firstNotNullOfOrNull { callReasoning[it.callId] }?.let { put("reasoning_content", it) }
         if (message.calls.isNotEmpty()) {
             put("tool_calls", buildJsonArray {
@@ -138,7 +130,6 @@ class ChatCompletionsClient(
                             put("name", call.name)
                             put("arguments", call.argumentsJson)
                         })
-                        // Only Gemini's own data; another provider's (a Responses namespace) means nothing here.
                         call.extra?.takeIf { "google" in it }?.let { put("extra_content", it) }
                     })
                 }
@@ -178,10 +169,6 @@ class ChatCompletionsClient(
 
     private fun effortKey() = endpoint.baseUrl + "|" + options.model
 
-    /**
-     * Detect providers that reject reasoning_effort, including Ollama models
-     * that report they do not support thinking.
-     */
     private fun rejectsStreamOptions(message: String?): Boolean =
         message != null && (message.contains("stream_options", ignoreCase = true) || message.contains("include_usage", ignoreCase = true))
 
@@ -209,10 +196,6 @@ class ChatCompletionsClient(
         }
     }
 
-    /**
-     * The key message with the provider's own reason, so a rejected key and a missing one read differently (#45).
-     * The key itself is masked out of the reason, and a request that carried no key says so.
-     */
     private fun keyRefused(status: Int, reason: String?): String {
         val key = apiKey.trim()
         val said = reason?.let { if (key.length >= 4) it.replace(key, "***") else it }?.trim().orEmpty()
@@ -232,7 +215,6 @@ class ChatCompletionsClient(
         }
     }
 
-    /** Blocking; run on an IO dispatcher. Cancelling the coroutine cancels the HTTP call. */
     private suspend fun stream(call: Call, acc: Accumulator): ModelTurn {
         try {
             call.execute().use { response ->
@@ -255,21 +237,19 @@ class ChatCompletionsClient(
                 return acc.turn()
             }
         } catch (e: IOException) {
-            currentCoroutineContext().ensureActive() // a cancelled call surfaces as IOException
+            currentCoroutineContext().ensureActive()
             throw ModelException(null, "Network error: ${e.message}", failure = ModelFailure.NETWORK)
         }
     }
 
-    private fun errorMessage(body: String): String {
+        private fun errorMessage(body: String): String {
         val parsed = runCatching { json.parseToJsonElement(body) }.getOrNull()
-        // Google answers with a list of errors, xAI and OpenAI with one object.
         val root = (parsed as? JsonArray)?.firstOrNull() as? JsonObject ?: parsed as? JsonObject
         val error = root?.get("error")
         val message = (error as? JsonObject)?.string("message") ?: (error as? JsonPrimitive)?.contentOrNull
         return (message ?: body).take(ERROR_BODY_LIMIT)
     }
 
-    /** One streamed response: text, calls accumulated by index, usage, timings. */
     private inner class Accumulator(private val onTextDelta: (String) -> Unit) {
         private val text = StringBuilder()
         private var hasText = false
@@ -282,7 +262,6 @@ class ChatCompletionsClient(
         var finished = false
             private set
 
-        /** Returns true on `[DONE]`. */
         fun chunk(data: String): Boolean {
             if (data.trim() == "[DONE]") {
                 finished = true
@@ -311,14 +290,12 @@ class ChatCompletionsClient(
                     toolCall(element as? JsonObject ?: return@forEachIndexed, position)
                 }
             }
-            // Some backends end with finish_reason and usage but no [DONE].
             if (choice.string("finish_reason") != null) finished = true
             return false
         }
 
         private fun toolCall(c: JsonObject, position: Int) {
             val id = c.string("id")?.takeIf { it.isNotEmpty() }
-            // Gemini may send whole calls without an index; a new id then starts a new call.
             val index = c.int("index") ?: when {
                 id != null -> calls.entries.firstOrNull { it.value.id == id }?.key ?: (calls.keys.maxOrNull()?.plus(1) ?: position)
                 else -> calls.keys.maxOrNull() ?: position
@@ -367,13 +344,10 @@ class ChatCompletionsClient(
         private val JSON_MEDIA_TYPE = "application/json".toMediaType()
         private const val ERROR_BODY_LIMIT = 500
 
-        /** baseUrl|model pairs that rejected reasoning_effort; it is not sent to them again this session. */
         private val noEffort: MutableSet<String> = ConcurrentHashMap.newKeySet()
-
-        /** Base URLs that refused stream_options; their requests go without usage in the stream this session. */
         private val noStreamOptions: MutableSet<String> = ConcurrentHashMap.newKeySet()
+        private val noTools: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
-        /** The ids a [Endpoint] lists at `GET models`, "models/" prefix removed. Blocking. */
         fun listModels(endpoint: Endpoint, apiKey: String, http: OkHttpClient): List<String> {
             val request = Request.Builder()
                 .url(endpoint.baseUrl + "models")
