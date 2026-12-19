@@ -905,14 +905,19 @@ object GeminiLiveSession {
         disableFullDuplexBluetooth()
     }
 
-    private fun runInCommandCenter(agentName: String, task: String): String {
+        private fun runInCommandCenter(agentName: String, task: String): String {
         val ctx = appContext ?: return "Contexto indisponível."
         val apiKey = getLiveApiKey(ctx)
         if (apiKey.isBlank()) return "Chave Gemini não configurada."
-        AgentCommandCenter.isPanelVisible.value = true
-        val agentId = AgentCommandCenter.spawnAgent(agentName, task)
+        runCatching { AgentCommandCenter.openPanel() }
+        val agentId = AgentCommandCenter.spawnAgent(agentName, task, "")
         return try {
-            AgentCommandCenter.updateAgent(agentId, status = "Executando", progress = 0.45f)
+            AgentCommandCenter.updateAgent(
+                agentId,
+                status = AgentCommandCenter.AgentStatus.RUNNING,
+                progress = 0.45f,
+                lastOutput = "Processando tarefa..."
+            )
             val host = listOf("generativelanguage", "googleapis", "com").joinToString(".")
             val url = URL("https://$host/v1beta/models/gemini-flash-lite-latest:generateContent?key=$apiKey")
             val conn = (url.openConnection() as HttpURLConnection).apply {
@@ -937,20 +942,36 @@ object GeminiLiveSession {
             val raw = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             conn.disconnect()
             if (code !in 200..299) {
-                AgentCommandCenter.completeAgent(agentId, success = false, result = "Erro HTTP $code")
+                AgentCommandCenter.updateAgent(
+                    agentId,
+                    status = AgentCommandCenter.AgentStatus.ERROR,
+                    progress = 1.0f,
+                    lastOutput = "Erro HTTP $code"
+                )
                 return "Agente '$agentName' falhou (HTTP $code): ${raw.take(200)}"
             }
             val answer = JSONObject(raw)
                 .optJSONArray("candidates")?.optJSONObject(0)
                 ?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)
                 ?.optString("text").orEmpty().ifBlank { "Tarefa concluída." }
-            AgentCommandCenter.completeAgent(agentId, success = true, result = answer.take(300))
+            AgentCommandCenter.updateAgent(
+                agentId,
+                status = AgentCommandCenter.AgentStatus.DONE,
+                progress = 1.0f,
+                lastOutput = answer.take(300)
+            )
             "Agente '$agentName' concluído na Central:\n$answer"
         } catch (e: Exception) {
-            AgentCommandCenter.completeAgent(agentId, success = false, result = e.message ?: "Erro")
+            AgentCommandCenter.updateAgent(
+                agentId,
+                status = AgentCommandCenter.AgentStatus.ERROR,
+                progress = 1.0f,
+                lastOutput = e.message ?: "Erro"
+            )
             "Erro no agente '$agentName': ${e.message}"
         }
     }
+
 
     private fun listDownloads3d(): String {
 
