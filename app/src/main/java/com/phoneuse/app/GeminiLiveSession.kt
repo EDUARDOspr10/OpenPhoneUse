@@ -582,12 +582,18 @@ object GeminiLiveSession {
                                     val ctxSafe = appContext
                                     val idx = args.optInt("index", -1)
                                     val list = if (ctxSafe != null) GiovannaHabits.getHabits(ctxSafe) else emptyList()
-                                    if (ctxSafe != null && idx in list.indices) {
-                                        GiovannaHabits.deleteHabit(ctxSafe, idx)
+                                                                if (ctxSafe != null && idx in list.indices) {
+                                        val updated = list.toMutableList().apply { removeAt(idx) }
+                                        val arr = JSONArray()
+                                        updated.forEach { arr.put(it) }
+                                        ctxSafe.getSharedPreferences("giovanna_habits_prefs", Context.MODE_PRIVATE)
+                                            .edit().putString("habits_json", arr.toString()).apply()
+                                        GiovannaHabits.init(ctxSafe)
                                         "Hábito [$idx] removido com sucesso."
                                     } else {
                                         "Índice inválido."
                                     }
+
                                 }
                                 "preview_3d_file" -> {
                                     
