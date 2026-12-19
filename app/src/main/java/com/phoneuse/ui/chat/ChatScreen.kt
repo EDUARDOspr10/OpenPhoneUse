@@ -667,6 +667,62 @@ fun ChatScreen(
                     modifier = Modifier.padding(horizontal = 12.dp)
                 )
             }
+         var show3dFilesDialog by remember { mutableStateOf(false) }
+         FloatingActionButton(
+             onClick = { show3dFilesDialog = true },
+             modifier = Modifier.padding(start = 8.dp)
+         ) {
+             Text(
+                 text = "3D",
+                 modifier = Modifier.padding(horizontal = 12.dp)
+             )
+         }
+
+         if (show3dFilesDialog) {
+             val downloadsDir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
+             val modelsList = remember(show3dFilesDialog) {
+                 downloadsDir?.listFiles()
+                     ?.filter { it.isFile && (it.name.endsWith(".glb", true) || it.name.endsWith(".obj", true)) }
+                     ?.sortedByDescending { it.lastModified() }
+                     .orEmpty()
+             }
+             androidx.compose.material3.AlertDialog(
+                 onDismissRequest = { show3dFilesDialog = false },
+                 title = { Text("Modelos 3D (Downloads)") },
+                 text = {
+                     Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                         if (modelsList.isEmpty()) {
+                             Text("Nenhum arquivo .glb ou .obj encontrado em Downloads.", fontSize = 13.sp)
+                         } else {
+                             modelsList.forEach { file ->
+                                 Row(
+                                     modifier = Modifier
+                                         .fillMaxWidth()
+                                         .padding(vertical = 4.dp)
+                                         .clip(RoundedCornerShape(10.dp))
+                                         .background(androidx.compose.ui.graphics.Color(0xFF1E293B))
+                                         .clickable {
+                                             show3dFilesDialog = false
+                                             com.phoneuse.app.GiovannaConnectors.openLocalPreview(file.absolutePath, "Arquivo Local")
+                                         }
+                                         .padding(12.dp),
+                                     verticalAlignment = Alignment.CenterVertically
+                                 ) {
+                                     Column(modifier = Modifier.weight(1f)) {
+                                         Text(file.name, color = androidx.compose.ui.graphics.Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                         Text("${file.length() / 1024} KB", color = androidx.compose.ui.graphics.Color(0xFF94A3B8), fontSize = 11.sp)
+                                     }
+                                     Text("Abrir ▶", color = androidx.compose.ui.graphics.Color(0xFF38BDF8), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                 }
+                             }
+                         }
+                     }
+                 },
+                 confirmButton = {
+                     androidx.compose.material3.TextButton(onClick = { show3dFilesDialog = false }) { Text("Fechar") }
+                 }
+             )
+         }
 
             if (showLogsDialog) {
                 val currentLogs by com.phoneuse.app.AppDebugLog.logText.collectAsState()
@@ -894,31 +950,44 @@ fun ChatScreen(
                     },
                     text = {
                         Column {
-                            val glbDataUri = remember(model.tempFilePath) {
-                                runCatching {
-                                    val bytes = java.io.File(model.tempFilePath).readBytes()
-                                    val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-                                    "data:model/gltf-binary;base64,$b64"
-                                }.getOrElse { "file://${model.tempFilePath}" }
-                            }
+                            val host3d = listOf("appassets", "androidplatform", "net").joinToString(".")
+                            val virtualUrl = "https://$host3d/model.glb"
                             androidx.compose.ui.viewinterop.AndroidView(
                                 factory = { ctx ->
                                     android.webkit.WebView(ctx).apply {
                                         settings.javaScriptEnabled = true
                                         settings.domStorageEnabled = true
-                                        val html = """
-                                            <!DOCTYPE html>
-                                            <html>
-                                            <head>
-                                              <script type="module" src="https://${listOf("ajax" + ".googleapis.com", "ajax", "libs", "model-viewer", "3.5.0", "model-viewer.min.js").joinToString("/")}"></script>
-                                              <style>body{margin:0;background:#101622;} model-viewer{width:100%;height:260px;--poster-color:#101622;}</style>
-                                            </head>
-                                            <body>
-                                            <model-viewer src="$glbDataUri" auto-rotate camera-controls shadow-intensity="1" exposure="1.5" environment-image="neutral" bounds="tight"></model-viewer>
-                                            </body>
-                                            </html>
-                                        """.trimIndent()
-                                        loadDataWithBaseURL("https://" + "localhost/", html, "text/html", "UTF-8", null)
+                                        webViewClient = object : android.webkit.WebViewClient() {
+                                            override fun shouldInterceptRequest(
+                                                view: android.webkit.WebView?,
+                                                request: android.webkit.WebResourceRequest?
+                                            ): android.webkit.WebResourceResponse? {
+                                                if (request?.url?.toString()?.endsWith("/model.glb") == true) {
+                                                    val f = java.io.File(model.tempFilePath)
+                                                    if (f.exists()) {
+                                                        val headers = mapOf("Access-Control-Allow-Origin" to "*")
+                                                        return android.webkit.WebResourceResponse(
+                                                            "model/gltf-binary",
+                                                            "UTF-8",
+                                                            200,
+                                                            "OK",
+                                                            headers,
+                                                            java.io.FileInputStream(f)
+                                                        )
+                                                    }
+                                                }
+                                                return super.shouldInterceptRequest(view, request)
+                                            }
+                                        }
+                                        val cdnHost = listOf("ajax", "googleapis", "com").joinToString(".")
+                                        val scriptSrc = "https://$cdnHost/ajax/libs/model-viewer/3.5.0/model-viewer.min.js"
+                                        val html = "<!DOCTYPE html><html><head>" +
+                                            "<script type=\"module\" src=\"$scriptSrc\"></script>" +
+                                            "<style>body{margin:0;background:#101622;} model-viewer{width:100%;height:260px;--poster-color:#101622;}</style>" +
+                                            "</head><body>" +
+                                            "<model-viewer src=\"$virtualUrl\" auto-rotate camera-controls shadow-intensity=\"1\" exposure=\"1.5\" environment-image=\"neutral\" bounds=\"tight\"></model-viewer>" +
+                                            "</body></html>"
+                                        loadDataWithBaseURL("https://$host3d/", html, "text/html", "UTF-8", null)
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth().height(260.dp)
@@ -948,6 +1017,8 @@ fun ChatScreen(
                     }
                 )
             }
+
+                                            
 
             }
             
