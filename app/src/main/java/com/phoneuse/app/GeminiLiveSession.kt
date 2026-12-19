@@ -572,16 +572,25 @@ object GeminiLiveSession {
                                 "termux_run" -> runTermuxDirect(args.optString("comando"))
                                 "list_3d_files" -> listDownloads3d()
                                 "list_habits" -> {
-                                    val list = GiovannaHabits.getHabits()
+                                    val ctxSafe = appContext
+                                    val list = if (ctxSafe != null) GiovannaHabits.getHabits(ctxSafe) else emptyList()
                                     if (list.isEmpty()) "Nenhum hábito salvo na memória."
                                     else list.mapIndexed { idx, h -> "[$idx] $h" }.joinToString("\n")
                                 }
                                 "save_habit" -> GiovannaHabits.addHabit(args.optString("regra"), appContext)
                                 "delete_habit" -> {
-                                    GiovannaHabits.removeHabit(args.optInt("index", -1), appContext)
-                                    "Hábito removido com sucesso."
+                                    val ctxSafe = appContext
+                                    val idx = args.optInt("index", -1)
+                                    val list = if (ctxSafe != null) GiovannaHabits.getHabits(ctxSafe) else emptyList()
+                                    if (ctxSafe != null && idx in list.indices) {
+                                        GiovannaHabits.deleteHabit(ctxSafe, idx)
+                                        "Hábito [$idx] removido com sucesso."
+                                    } else {
+                                        "Índice inválido."
+                                    }
                                 }
                                 "preview_3d_file" -> {
+                                    
                                     val cleanPath = args.optString("file_path").replace("\\/", "/").trim()
                                     GiovannaConnectors.openLocalPreview(cleanPath)
                                 }
