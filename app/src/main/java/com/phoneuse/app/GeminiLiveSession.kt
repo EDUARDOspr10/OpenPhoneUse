@@ -78,6 +78,7 @@ object GeminiLiveSession {
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.SECONDS)
+        .pingInterval(20, TimeUnit.SECONDS)
         .build()
 
     fun toggleMute() {
@@ -159,7 +160,11 @@ object GeminiLiveSession {
                 put("turnComplete", true)
             })
         }
-        return ws.send(msg.toString())
+        val sent = ws.send(msg.toString())
+        if (!sent) {
+            appContext?.let { scheduleAutoReconnect(it, "Socket congelado ao enviar texto") }
+        }
+        return sent
     }
 
     fun saveLiveApiKey(context: Context, key: String) {
@@ -564,9 +569,11 @@ object GeminiLiveSession {
             while (isActive && _isConnected.value) {
                 val chunk = audioQueue.poll(20, TimeUnit.MILLISECONDS)
                 if (chunk == null) {
-                    if (_isSpeaking.value && System.currentTimeMillis() - lastSpeechEndMs > 12000L) {
+                    if (_isSpeaking.value && System.currentTimeMillis() - lastSpeechEndMs > 8000L) {
                         _isSpeaking.value = false
-                        AppDebugLog.log("LIVE_WATCHDOG", "Fala destravada após 12s de silêncio")
+                        AppDebugLog.log("LIVE_WATCHDOG", "Fala congelada por 8s — reconectando chamada")
+                        appContext?.let { scheduleAutoReconnect(it, "Stream de áudio congelado") }
+                        break
                     }
                     continue
                 }
