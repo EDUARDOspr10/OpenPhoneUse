@@ -99,6 +99,7 @@ object GeminiLiveSession {
         }
     }
 
+
         private fun appendPermanentCallMemory(context: Context?, line: String) {
         val ctx = context ?: appContext ?: return
         val clean = line.trim()
@@ -165,6 +166,46 @@ object GeminiLiveSession {
             appContext?.let { scheduleAutoReconnect(it, "Socket congelado ao enviar texto") }
         }
         return sent
+    }
+
+    fun sendImageInCall(context: Context, uriString: String): Boolean {
+        val ws = webSocket ?: return false
+        if (!_isConnected.value || uriString.isBlank()) return false
+        return try {
+            val uri = android.net.Uri.parse(uriString)
+            val input = context.contentResolver.openInputStream(uri) ?: return false
+            val original = android.graphics.BitmapFactory.decodeStream(input)
+            input.close()
+            if (original == null) return false
+            val maxDim = 768
+            val scale = minOf(maxDim.toFloat() / original.width, maxDim.toFloat() / original.height, 1f)
+            val scaled = if (scale < 1f) {
+                android.graphics.Bitmap.createScaledBitmap(
+                    original,
+                    (original.width * scale).toInt().coerceAtLeast(1),
+                    (original.height * scale).toInt().coerceAtLeast(1),
+                    true
+                )
+            } else original
+            val baos = java.io.ByteArrayOutputStream()
+            scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 75, baos)
+            val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+            AppDebugLog.log("LIVE_TX_IMG", "Imagem enviada na chamada (${baos.size() / 1024} KB)")
+            val payload = JSONObject().apply {
+                put("realtimeInput", JSONObject().apply {
+                    put("mediaChunks", JSONArray().apply {
+                        put(JSONObject().apply {
+                            put("mimeType", "image/jpeg")
+                            put("data", b64)
+                        })
+                    })
+                })
+            }
+            ws.send(payload.toString())
+        } catch (e: Exception) {
+            AppDebugLog.log("LIVE_IMG_ERR", "Erro ao enviar imagem na chamada: ${e.message}")
+            false
+        }
     }
 
     fun saveLiveApiKey(context: Context, key: String) {
@@ -330,6 +371,7 @@ object GeminiLiveSession {
         }
     }
 
+
         private fun buildToolsArray(): JSONArray {
         return JSONArray().apply {
             put(JSONObject().apply {
@@ -405,6 +447,7 @@ object GeminiLiveSession {
             })
         }
     }
+
 
             private fun handleServerJson(raw: String) {
         try {
@@ -536,7 +579,7 @@ object GeminiLiveSession {
         }
     }
 
-                private fun setupAudioTrack(context: Context) {
+    private fun setupAudioTrack(context: Context) {
         audioQueue.clear()
         val minBuf = AudioTrack.getMinBufferSize(24000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val savedVol = getSavedVolume(context)
@@ -656,6 +699,7 @@ object GeminiLiveSession {
         }
     }
 
+
         private fun enableFullDuplexBluetooth(context: Context) {
         try {
             val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
@@ -771,3 +815,5 @@ object GeminiLiveSession {
         }
     }
 }
+
+
