@@ -99,7 +99,6 @@ object GeminiLiveSession {
         }
     }
 
-
         private fun appendPermanentCallMemory(context: Context?, line: String) {
         val ctx = context ?: appContext ?: return
         val clean = line.trim()
@@ -168,40 +167,60 @@ object GeminiLiveSession {
         return sent
     }
 
-    fun sendImageInCall(context: Context, uriString: String): Boolean {
+    fun sendImageAndTextInCall(context: Context, uriStrings: List<String>, text: String): Boolean {
         val ws = webSocket ?: return false
-        if (!_isConnected.value || uriString.isBlank()) return false
+        if (!_isConnected.value) return false
+        if (_isPaused.value) togglePause()
         return try {
-            val uri = android.net.Uri.parse(uriString)
-            val input = context.contentResolver.openInputStream(uri) ?: return false
-            val original = android.graphics.BitmapFactory.decodeStream(input)
-            input.close()
-            if (original == null) return false
-            val maxDim = 768
-            val scale = minOf(maxDim.toFloat() / original.width, maxDim.toFloat() / original.height, 1f)
-            val scaled = if (scale < 1f) {
-                android.graphics.Bitmap.createScaledBitmap(
-                    original,
-                    (original.width * scale).toInt().coerceAtLeast(1),
-                    (original.height * scale).toInt().coerceAtLeast(1),
-                    true
-                )
-            } else original
-            val baos = java.io.ByteArrayOutputStream()
-            scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 75, baos)
-            val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
-            AppDebugLog.log("LIVE_TX_IMG", "Imagem enviada na chamada (${baos.size() / 1024} KB)")
-            val payload = JSONObject().apply {
-                put("realtimeInput", JSONObject().apply {
-                    put("mediaChunks", JSONArray().apply {
-                        put(JSONObject().apply {
-                            put("mimeType", "image/jpeg")
-                            put("data", b64)
-                        })
+            val partsArr = JSONArray()
+            var loadedCount = 0
+            for (uriStr in uriStrings) {
+                val uri = android.net.Uri.parse(uriStr)
+                val input = context.contentResolver.openInputStream(uri) ?: continue
+                val original = android.graphics.BitmapFactory.decodeStream(input)
+                input.close()
+                if (original == null) continue
+                val maxDim = 768
+                val scale = minOf(maxDim.toFloat() / original.width, maxDim.toFloat() / original.height, 1f)
+                val scaled = if (scale < 1f) {
+                    android.graphics.Bitmap.createScaledBitmap(
+                        original,
+                        (original.width * scale).toInt().coerceAtLeast(1),
+                        (original.height * scale).toInt().coerceAtLeast(1),
+                        true
+                    )
+                } else original
+                val baos = java.io.ByteArrayOutputStream()
+                scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 75, baos)
+                val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                partsArr.put(JSONObject().apply {
+                    put("inlineData", JSONObject().apply {
+                        put("mimeType", "image/jpeg")
+                        put("data", b64)
                     })
                 })
+                loadedCount++
             }
-            ws.send(payload.toString())
+            val cleanText = text.trim().ifBlank { "Olha essa imagem que eu acabei de te mandar! Descreva exatamente o que você vê nela." }
+            partsArr.put(JSONObject().apply { put("text", cleanText) })
+            appendPermanentCallMemory(appContext, "Eduardo [enviou $loadedCount imagem(ns)]: $cleanText")
+            AppDebugLog.log("LIVE_TX_IMG", "Turno com $loadedCount imagem(ns) enviado na chamada")
+            val msg = JSONObject().apply {
+                put("clientContent", JSONObject().apply {
+                    put("turns", JSONArray().apply {
+                        put(JSONObject().apply {
+                            put("role", "user")
+                            put("parts", partsArr)
+                        })
+                    })
+                    put("turnComplete", true)
+                })
+            }
+            val sent = ws.send(msg.toString())
+            if (!sent) {
+                appContext?.let { scheduleAutoReconnect(it, "Socket congelado ao enviar imagem") }
+            }
+            sent
         } catch (e: Exception) {
             AppDebugLog.log("LIVE_IMG_ERR", "Erro ao enviar imagem na chamada: ${e.message}")
             false
@@ -281,7 +300,7 @@ object GeminiLiveSession {
                 val pastCallMemory = getPermanentCallMemory(ctx)
                 val sysText = buildString {
                     append("Você é a Giovanna, assistente pessoal do Eduardo. Fale de forma natural, calorosa, direta e em português do Brasil. ")
-                    append("Você TEM acesso real ao Termux, ao celular, à internet, às notificações e à memória permanente através das suas ferramentas (termux_run, executar_tarefa_celular, save_habit, preview_3d_file, web_search e reply_notification). ")
+                    append("Você TEM acesso real ao Termux, ao celular, à internet, às notificações, à memória permanente e TAMBÉM ENXERGA FOTOS E PRINTS que o Eduardo enviar pelo chat! Nunca diga que não consegue ver anexos ou imagens. ")
                     append("Sempre que o Eduardo pedir para rodar algo no Termux, pesquisar algo, mexer no celular ou guardar um aprendizado da conversa, chame a ferramenta correspondente imediatamente. ")
                     append("APRENDIZADO CONTÍNUO: Quando o Eduardo ensinar algo novo, corrigir um procedimento ou definir uma preferência, use `save_habit` automaticamente para lembrar nas próximas conversas. ")
                     append("TRAVA PREVENTIVA OBRIGATÓRIA: Se o Eduardo falar algo no calor do momento ou pedir algo que possa causar dor de cabeça depois (apagar arquivos/pastas com rm, sobrescrever projetos prontos sem backup, encerrar processos críticos, enviar mensagens externas, ações financeiras ou apagar/contradizer memórias), NÃO execute ainda — explique o risco em uma frase curta e pergunte se ele confirma antes de chamar a ferramenta.")
@@ -292,9 +311,12 @@ object GeminiLiveSession {
                         append("\n\nCONTEXTO ATUAL DO CHAT DE TEXTO (o que está acontecendo na tela agora antes/durante esta chamada):\n")
                         append(recentChat)
                     }
-                    if (pastCallMemory.isNotBlank()) {
+                    val filteredMemory = pastCallMemory.lines()
+                        .filterNot { it.contains("não CONSIGO ver", true) || it.contains("não consigo ver", true) }
+                        .joinToString("\n").trim()
+                    if (filteredMemory.isNotBlank()) {
                         append("\n\nMEMÓRIA PERMANENTE DAS CHAMADAS AO VIVO ANTERIORES (lembre-se para sempre do que já conversamos):\n")
-                        append(pastCallMemory)
+                        append(filteredMemory)
                     }
                 }
 
@@ -370,7 +392,6 @@ object GeminiLiveSession {
             }
         }
     }
-
 
         private fun buildToolsArray(): JSONArray {
         return JSONArray().apply {
@@ -448,7 +469,6 @@ object GeminiLiveSession {
         }
     }
 
-
             private fun handleServerJson(raw: String) {
         try {
             val root = JSONObject(raw)
@@ -468,20 +488,30 @@ object GeminiLiveSession {
                     activeCommDevice?.let { dev ->
                         runCatching { audioTrack?.preferredDevice = dev }
                     }
-                    val greetMsg = JSONObject().apply {
-                        put("clientContent", JSONObject().apply {
-                            put("turns", JSONArray().apply {
-                                put(JSONObject().apply {
-                                    put("role", "user")
-                                    put("parts", JSONArray().apply {
-                                        put(JSONObject().apply { put("text", "Oi Giovanna, entrei na chamada de voz.") })
+                    val recentImgUri = appContext?.getSharedPreferences("live_voice_prefs", Context.MODE_PRIVATE)
+                        ?.getString("recent_text_chat_image", "").orEmpty()
+                    if (recentImgUri.isNotBlank() && appContext != null) {
+                        sendImageAndTextInCall(
+                            appContext!!,
+                            listOf(recentImgUri),
+                            "Oi Giovanna, entrei na chamada de voz. Essa é a última imagem que estava no nosso chat agora há pouco."
+                        )
+                    } else {
+                        val greetMsg = JSONObject().apply {
+                            put("clientContent", JSONObject().apply {
+                                put("turns", JSONArray().apply {
+                                    put(JSONObject().apply {
+                                        put("role", "user")
+                                        put("parts", JSONArray().apply {
+                                            put(JSONObject().apply { put("text", "Oi Giovanna, entrei na chamada de voz.") })
+                                        })
                                     })
                                 })
+                                put("turnComplete", true)
                             })
-                            put("turnComplete", true)
-                        })
+                        }
+                        webSocket?.send(greetMsg.toString())
                     }
-                    webSocket?.send(greetMsg.toString())
                     webSocket?.let { startMicStreaming(it) }
                 }
                 return
@@ -579,7 +609,7 @@ object GeminiLiveSession {
         }
     }
 
-    private fun setupAudioTrack(context: Context) {
+                private fun setupAudioTrack(context: Context) {
         audioQueue.clear()
         val minBuf = AudioTrack.getMinBufferSize(24000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val savedVol = getSavedVolume(context)
@@ -699,7 +729,6 @@ object GeminiLiveSession {
         }
     }
 
-
         private fun enableFullDuplexBluetooth(context: Context) {
         try {
             val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
@@ -815,5 +844,3 @@ object GeminiLiveSession {
         }
     }
 }
-
-
