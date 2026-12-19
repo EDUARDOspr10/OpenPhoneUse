@@ -174,12 +174,25 @@ fun ChatScreen(
     val liveTokens by GeminiLiveSession.liveTokens.collectAsState()
     val liveTranscript by GeminiLiveSession.liveTranscript.collectAsState()
     val lastMsg = messages.lastOrNull()
-    LaunchedEffect(messages.size, lastMsg?.id, live, liveCallOn) {
+        LaunchedEffect(messages.size, lastMsg?.id, live, liveCallOn) {
+        val attDir = java.io.File(context.filesDir, com.phoneuse.chat.AttachmentFiles.DIR)
+        var latestImgUri: String? = null
         val summaryLines = messages.takeLast(8).mapNotNull { m ->
             val who = if (m.role == MessageRole.USER) "Eduardo" else "Giovanna (Chat)"
+            val imgAtt = m.attachments.lastOrNull { it.kind == com.phoneuse.chat.AttachmentKind.IMAGE }
+            if (imgAtt != null) {
+                val f = com.phoneuse.chat.AttachmentFiles.resolve(imgAtt, attDir)
+                if (f != null && f.exists()) {
+                    latestImgUri = android.net.Uri.fromFile(f).toString()
+                }
+            }
             val clean = m.text.trim()
-            if (clean.isBlank()) null else "$who: ${clean.take(300)}"
+            val tag = if (imgAtt != null) " [Imagem anexada]" else ""
+            if (clean.isBlank() && tag.isEmpty()) null else "$who:$tag ${clean.take(300)}".trim()
         }
+        context.applicationContext.getSharedPreferences("live_voice_prefs", android.content.Context.MODE_PRIVATE)
+            .edit().putString("recent_text_chat_image", latestImgUri.orEmpty()).apply()
+
         val arrivedNow = !live && lastMsg != null && lastMsg.role == MessageRole.ASSISTANT && lastMsg.text.isNotBlank()
         GeminiLiveSession.syncChatContext(context, summaryLines, notifyIfInCall = arrivedNow && liveCallOn)
 
@@ -191,32 +204,42 @@ fun ChatScreen(
         }
     }
 
-
-
     fun submit() {
         val t = input.text
         if (t.isBlank() && pending.isEmpty()) return
         if (liveCallOn && (t.isNotBlank() || pending.isNotEmpty())) {
             val attDir = java.io.File(context.filesDir, com.phoneuse.chat.AttachmentFiles.DIR)
+            val imageUris = mutableListOf<String>()
+            val extraTexts = mutableListOf<String>()
             pending.forEach { att ->
                 if (att.kind == com.phoneuse.chat.AttachmentKind.IMAGE) {
                     val imgFile = com.phoneuse.chat.AttachmentFiles.resolve(att, attDir)
                     if (imgFile != null && imgFile.exists()) {
-                        GeminiLiveSession.sendImageInCall(context, android.net.Uri.fromFile(imgFile).toString())
+                        imageUris.add(android.net.Uri.fromFile(imgFile).toString())
                     }
                 } else if (!att.text.isNullOrBlank()) {
-                    GeminiLiveSession.sendTextInCall("Arquivo anexado (${att.name ?: "texto"}):\n${att.text}")
+                    extraTexts.add("Arquivo anexado (${att.name ?: "texto"}):\n${att.text}")
                 }
             }
-            if (t.isNotBlank()) {
-                GeminiLiveSession.sendTextInCall(t)
-            } else if (pending.isNotEmpty()) {
-                GeminiLiveSession.sendTextInCall("Olha o anexo que eu acabei de te mandar!")
+            val caption = buildString {
+                if (t.isNotBlank()) append(t.trim())
+                if (extraTexts.isNotEmpty()) {
+                    if (isNotEmpty()) append("\n\n")
+                    append(extraTexts.joinToString("\n\n"))
+                }
+            }.ifBlank { "Olha essa imagem que eu acabei de te mandar! O que você vê nela?" }
+
+            if (imageUris.isNotEmpty()) {
+                GeminiLiveSession.sendImageAndTextInCall(context, imageUris, caption)
+            } else {
+                GeminiLiveSession.sendTextInCall(caption)
             }
+            vm.send(caption)
             onInput(TextFieldValue(""))
             attachOpen = false
             return
         }
+
 
         when {
                 
