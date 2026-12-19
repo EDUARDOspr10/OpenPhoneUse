@@ -196,13 +196,20 @@ fun ChatScreen(
     fun submit() {
         val t = input.text
         if (t.isBlank() && pending.isEmpty()) return
-        if (liveCallOn && t.isNotBlank() && pending.isEmpty()) {
-            GeminiLiveSession.sendTextInCall(t)
+        if (liveCallOn && (t.isNotBlank() || pending.isNotEmpty())) {
+            pending.forEach { att ->
+                GeminiLiveSession.sendImageInCall(context, att.uri.toString())
+            }
+            if (t.isNotBlank()) {
+                GeminiLiveSession.sendTextInCall(t)
+            } else if (pending.isNotEmpty()) {
+                GeminiLiveSession.sendTextInCall("Olha essa imagem que eu acabei de te mandar!")
+            }
             onInput(TextFieldValue(""))
             attachOpen = false
             return
         }
-        when {
+
             vm.send(t) -> {
                 onInput(TextFieldValue(""))
                 attachOpen = false
