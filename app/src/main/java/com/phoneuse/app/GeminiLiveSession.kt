@@ -113,6 +113,33 @@ object GeminiLiveSession {
             .getString("permanent_call_history", "").orEmpty().trim()
     }
 
+    fun syncChatContext(context: Context, recentMessages: List<String>, notifyIfInCall: Boolean = false) {
+        if (recentMessages.isEmpty()) return
+        val prefs = context.applicationContext.getSharedPreferences("live_voice_prefs", Context.MODE_PRIVATE)
+        val block = recentMessages.takeLast(8).joinToString("\n").takeLast(2500)
+        prefs.edit().putString("recent_text_chat_sync", block).apply()
+        if (notifyIfInCall && _isConnected.value && recentMessages.isNotEmpty()) {
+            val latest = recentMessages.last().take(400)
+            val ws = webSocket ?: return
+            val sysNote = JSONObject().apply {
+                put("clientContent", JSONObject().apply {
+                    put("turns", JSONArray().apply {
+                        put(JSONObject().apply {
+                            put("role", "user")
+                            put("parts", JSONArray().apply {
+                                put(JSONObject().apply {
+                                    put("text", "[Aviso automático do sistema: A resposta no chat de texto acabou de chegar na tela: $latest]")
+                                })
+                            })
+                        })
+                    })
+                    put("turnComplete", false)
+                })
+            }
+            ws.send(sysNote.toString())
+        }
+    }
+
     fun sendTextInCall(text: String): Boolean {
         val ws = webSocket ?: return false
         if (!_isConnected.value || text.isBlank()) return false
@@ -213,6 +240,12 @@ object GeminiLiveSession {
                     append("APRENDIZADO CONTÍNUO: Quando o Eduardo ensinar algo novo, corrigir um procedimento ou definir uma preferência, use `save_habit` automaticamente para lembrar nas próximas conversas. ")
                     append("TRAVA PREVENTIVA OBRIGATÓRIA: Se o Eduardo falar algo no calor do momento ou pedir algo que possa causar dor de cabeça depois (apagar arquivos/pastas com rm, sobrescrever projetos prontos sem backup, encerrar processos críticos, enviar mensagens externas, ações financeiras ou apagar/contradizer memórias), NÃO execute ainda — explique o risco em uma frase curta e pergunte se ele confirma antes de chamar a ferramenta.")
                     append(habitsBlock)
+                    val recentChat = ctx.getSharedPreferences("live_voice_prefs", Context.MODE_PRIVATE)
+                        .getString("recent_text_chat_sync", "").orEmpty().trim()
+                    if (recentChat.isNotBlank()) {
+                        append("\n\nCONTEXTO ATUAL DO CHAT DE TEXTO (o que está acontecendo na tela agora antes/durante esta chamada):\n")
+                        append(recentChat)
+                    }
                     if (pastCallMemory.isNotBlank()) {
                         append("\n\nMEMÓRIA PERMANENTE DAS CHAMADAS AO VIVO ANTERIORES (lembre-se para sempre do que já conversamos):\n")
                         append(pastCallMemory)
@@ -496,7 +529,7 @@ object GeminiLiveSession {
         }
     }
 
-        private fun setupAudioTrack(context: Context) {
+                private fun setupAudioTrack(context: Context) {
         audioQueue.clear()
         val minBuf = AudioTrack.getMinBufferSize(24000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val savedVol = getSavedVolume(context)
@@ -613,7 +646,7 @@ object GeminiLiveSession {
         }
     }
 
-    private fun enableFullDuplexBluetooth(context: Context) {
+        private fun enableFullDuplexBluetooth(context: Context) {
         try {
             val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
             am.mode = AudioManager.MODE_IN_COMMUNICATION
