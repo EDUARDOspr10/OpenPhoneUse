@@ -78,9 +78,7 @@ object GeminiLiveSession {
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.SECONDS)
-        .pingInterval(30, TimeUnit.SECONDS)
         .build()
-        
 
     fun toggleMute() {
         _isMuted.value = !_isMuted.value
@@ -194,7 +192,7 @@ object GeminiLiveSession {
         enableFullDuplexBluetooth(ctx)
         setupAudioTrack(ctx)
         _isConnected.value = true
-        _connectionStatus.value = if (reconnectAttempts > 0) "Reconectando ($reconnectAttempts/3)... 🟡" else "Conectando... 🟡"
+        _connectionStatus.value = if (reconnectAttempts > 0) "Reconectando ($reconnectAttempts/10)... 🟡" else "Conectando... 🟡"
         AppDebugLog.log("LIVE_START", "Abrindo WebSocket (tentativa=${reconnectAttempts + 1})")
 
         val host = listOf("generativelanguage", "googleapis", "com").joinToString(".")
@@ -274,9 +272,9 @@ object GeminiLiveSession {
     private fun scheduleAutoReconnect(ctx: Context, errorMsg: String) {
         if (manualStop) return
         val cb = phoneCommandCallback ?: return
-        if (reconnectAttempts < 3) {
+        if (reconnectAttempts < 10) {
             reconnectAttempts++
-            _connectionStatus.value = "Reconectando ($reconnectAttempts/3)... 🟡"
+            _connectionStatus.value = "Reconectando ($reconnectAttempts/10)... 🟡"
             AppDebugLog.log("LIVE_RECONNECT", "Agendando tentativa $reconnectAttempts em 1.5s ($errorMsg)")
             reconnectJob?.cancel()
             reconnectJob = CoroutineScope(Dispatchers.Main).launch {
@@ -498,7 +496,7 @@ object GeminiLiveSession {
         }
     }
 
-    private fun setupAudioTrack(context: Context) {
+        private fun setupAudioTrack(context: Context) {
         audioQueue.clear()
         val minBuf = AudioTrack.getMinBufferSize(24000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val savedVol = getSavedVolume(context)
@@ -533,9 +531,9 @@ object GeminiLiveSession {
             while (isActive && _isConnected.value) {
                 val chunk = audioQueue.poll(20, TimeUnit.MILLISECONDS)
                 if (chunk == null) {
-                    if (_isSpeaking.value && System.currentTimeMillis() - lastSpeechEndMs > 5000L) {
+                    if (_isSpeaking.value && System.currentTimeMillis() - lastSpeechEndMs > 12000L) {
                         _isSpeaking.value = false
-                        AppDebugLog.log("LIVE_WATCHDOG", "Fala destravada após 5s de silêncio")
+                        AppDebugLog.log("LIVE_WATCHDOG", "Fala destravada após 12s de silêncio")
                     }
                     continue
                 }
@@ -578,10 +576,13 @@ object GeminiLiveSession {
         audioRecord?.startRecording()
         recordJob = CoroutineScope(Dispatchers.IO).launch {
             val buffer = ByteArray(2048)
+            var lastKeepAliveMs = System.currentTimeMillis()
             while (isActive && _isConnected.value) {
                 val read = audioRecord?.read(buffer, 0, buffer.size) ?: -1
                 val suppressEcho = _isSpeaking.value || (System.currentTimeMillis() - lastSpeechEndMs < 450L)
+                val now = System.currentTimeMillis()
                 if (read > 0 && !_isMuted.value && !_isPaused.value && !suppressEcho) {
+                    lastKeepAliveMs = now
                     val b64 = Base64.encodeToString(buffer, 0, read, Base64.NO_WRAP)
                     val chunk = JSONObject().apply {
                         put("realtimeInput", JSONObject().apply {
@@ -594,6 +595,19 @@ object GeminiLiveSession {
                         })
                     }
                     ws.send(chunk.toString())
+                } else if (now - lastKeepAliveMs > 15000L) {
+                    lastKeepAliveMs = now
+                    val silence = JSONObject().apply {
+                        put("realtimeInput", JSONObject().apply {
+                            put("mediaChunks", JSONArray().apply {
+                                put(JSONObject().apply {
+                                    put("mimeType", "audio/pcm;rate=16000")
+                                    put("data", "AAAA")
+                                })
+                            })
+                        })
+                    }
+                    ws.send(silence.toString())
                 }
             }
         }
@@ -714,4 +728,3 @@ object GeminiLiveSession {
         }
     }
 }
-
