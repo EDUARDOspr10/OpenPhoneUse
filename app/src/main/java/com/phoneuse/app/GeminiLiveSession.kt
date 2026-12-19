@@ -1015,30 +1015,64 @@ object GeminiLiveSession {
         }
     }
 
-    private fun fetchWebOrSearch(queryOrUrl: String): String {
+        private fun fetchWebOrSearch(queryOrUrl: String): String {
         return try {
             val clean = queryOrUrl.trim()
-            val targetUrl = if (clean.startsWith("http://") || clean.startsWith("https://")) {
-                clean
-            } else {
-                val ddgHost = listOf("html", "duckduckgo", "com").joinToString(".")
-                "https://$ddgHost/html/?q=${URLEncoder.encode(clean, "UTF-8")}"
+            if (clean.startsWith("http://") || clean.startsWith("https://")) {
+                val conn = (URL(clean).openConnection() as HttpURLConnection).apply {
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+                    connectTimeout = 12000
+                    readTimeout = 15000
+                }
+                val html = conn.inputStream.bufferedReader().readText()
+                return html.replace(Regex("<script[^>]*>[\\s\\S]*?</script>"), " ")
+                    .replace(Regex("<style[^>]*>[\\s\\S]*?</style>"), " ")
+                    .replace(Regex("<[^>]+>"), " ")
+                    .replace(Regex("\\s+"), " ")
+                    .trim().take(3500).ifBlank { "Página carregada sem texto visível." }
             }
-            val conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
-                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
-                connectTimeout = 12000
-                readTimeout = 15000
+            val ctx = appContext ?: return "Contexto indisponível."
+            val savedKey = getLiveApiKey(ctx)
+            if (savedKey.isBlank()) return "Chave Gemini não configurada."
+            val host = listOf("generativelanguage", "googleapis", "com").joinToString(".")
+            val url = URL("https://$host/v1beta/models/gemini-flash-latest:generateContent?key=$savedKey")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 15000
+                readTimeout = 30000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("X-Android-Package", ctx.packageName)
             }
-            val html = conn.inputStream.bufferedReader().readText()
-            val plain = html.replace(Regex("<script[^>]*>[\\s\\S]*?</script>"), " ")
-                .replace(Regex("<style[^>]*>[\\s\\S]*?</style>"), " ")
-                .replace(Regex("<[^>]+>"), " ")
-                .replace(Regex("\\s+"), " ")
-                .trim()
-            plain.take(3500).ifBlank { "Página carregada sem texto visível." }
+            val body = JSONObject().apply {
+                put("contents", JSONArray().apply {
+                    put(JSONObject().apply {
+                        put("parts", JSONArray().apply {
+                            put(JSONObject().apply { put("text", "Pesquise na web e responda de forma direta e atualizada: $clean") })
+                        })
+                    })
+                })
+                put("tools", JSONArray().apply {
+                    put(JSONObject().apply { put("googleSearch", JSONObject()) })
+                })
+            }.toString()
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val raw = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            conn.disconnect()
+            if (code !in 200..299) {
+                return "Erro na busca Google (HTTP $code): ${raw.take(200)}"
+            }
+            JSONObject(raw)
+                .optJSONArray("candidates")?.optJSONObject(0)
+                ?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)
+                ?.optString("text").orEmpty().ifBlank { "Nenhum resultado encontrado." }
         } catch (e: Exception) {
-            "Erro ao acessar a internet: ${e.message}"
+            "Erro ao pesquisar na internet: ${e.message}"
         }
+    }
+
     }
 
     private fun runTermuxDirect(comando: String): String {
