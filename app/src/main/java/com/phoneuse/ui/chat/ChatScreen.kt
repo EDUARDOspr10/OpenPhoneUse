@@ -197,18 +197,27 @@ fun ChatScreen(
         val t = input.text
         if (t.isBlank() && pending.isEmpty()) return
         if (liveCallOn && (t.isNotBlank() || pending.isNotEmpty())) {
+            val attDir = java.io.File(context.filesDir, com.phoneuse.chat.AttachmentFiles.DIR)
             pending.forEach { att ->
-                GeminiLiveSession.sendImageInCall(context, att.uri.toString())
+                if (att.kind == com.phoneuse.chat.AttachmentKind.IMAGE) {
+                    val imgFile = com.phoneuse.chat.AttachmentFiles.resolve(att, attDir)
+                    if (imgFile != null && imgFile.exists()) {
+                        GeminiLiveSession.sendImageInCall(context, android.net.Uri.fromFile(imgFile).toString())
+                    }
+                } else if (!att.text.isNullOrBlank()) {
+                    GeminiLiveSession.sendTextInCall("Arquivo anexado (${att.name ?: "texto"}):\n${att.text}")
+                }
             }
             if (t.isNotBlank()) {
                 GeminiLiveSession.sendTextInCall(t)
             } else if (pending.isNotEmpty()) {
-                GeminiLiveSession.sendTextInCall("Olha essa imagem que eu acabei de te mandar!")
+                GeminiLiveSession.sendTextInCall("Olha o anexo que eu acabei de te mandar!")
             }
             onInput(TextFieldValue(""))
             attachOpen = false
             return
         }
+
         when {
                 
             vm.send(t) -> {
