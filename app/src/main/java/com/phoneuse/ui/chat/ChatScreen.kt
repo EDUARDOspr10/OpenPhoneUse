@@ -209,7 +209,8 @@ fun ChatScreen(
             attachOpen = false
             return
         }
-
+        when {
+                
             vm.send(t) -> {
                 onInput(TextFieldValue(""))
                 attachOpen = false
