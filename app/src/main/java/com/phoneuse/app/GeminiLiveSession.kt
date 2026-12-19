@@ -401,7 +401,20 @@ object GeminiLiveSession {
             put(JSONObject().apply {
                 put("functionDeclarations", JSONArray().apply {
                     put(JSONObject().apply {
+                        put("name", "spawn_agent")
+                        put("description", "Cria e executa um sub-agente autônomo de IA dentro da Central (AI Command Center) para realizar pesquisas, análises ou tarefas complexas em segundo plano.")
+                        put("parameters", JSONObject().apply {
+                            put("type", "OBJECT")
+                            put("properties", JSONObject().apply {
+                                put("nome", JSONObject().apply { put("type", "STRING"); put("description", "Nome curto do agente (ex: Pesquisador 3D, Analista GitHub)") })
+                                put("tarefa", JSONObject().apply { put("type", "STRING"); put("description", "Instrução completa do que o agente deve fazer") })
+                            })
+                            put("required", JSONArray().apply { put("nome"); put("tarefa") })
+                        })
+                    })
+                    put(JSONObject().apply {
                         put("name", "github_search_and_download")
+
                         put("description", "Pesquisa no GitHub por repositórios ou arquivos reais (ex: .glb, .obj, .py, .json) e baixa direto para /sdcard/Download/.")
                         put("parameters", JSONObject().apply {
                             put("type", "OBJECT")
@@ -562,7 +575,12 @@ object GeminiLiveSession {
                             val name = call.optString("name")
                             val args = call.optJSONObject("args") ?: JSONObject()
                             AppDebugLog.log("LIVE_TOOL", "Ferramenta: $name args=${args.toString().take(120)}")
-                            val resultText = when (name) {
+                                        val resultText = when (name) {
+                                "spawn_agent" -> runInCommandCenter(
+                                    args.optString("nome", "Agente IA"),
+                                    args.optString("tarefa")
+                                )
+                            
                                 "github_search_and_download" -> searchAndDownloadGithub(
                                     args.optString("query"),
                                     args.optString("extension"),
@@ -887,7 +905,56 @@ object GeminiLiveSession {
         disableFullDuplexBluetooth()
     }
 
+    private fun runInCommandCenter(agentName: String, task: String): String {
+        val ctx = appContext ?: return "Contexto indisponível."
+        val apiKey = getLiveApiKey(ctx)
+        if (apiKey.isBlank()) return "Chave Gemini não configurada."
+        AgentCommandCenter.isPanelVisible.value = true
+        val agentId = AgentCommandCenter.spawnAgent(agentName, task)
+        return try {
+            AgentCommandCenter.updateAgent(agentId, status = "Executando", progress = 0.45f)
+            val host = listOf("generativelanguage", "googleapis", "com").joinToString(".")
+            val url = URL("https://$host/v1beta/models/gemini-flash-lite-latest:generateContent?key=$apiKey")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 15000
+                readTimeout = 30000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
+            val body = JSONObject().apply {
+                put("contents", JSONArray().apply {
+                    put(JSONObject().apply {
+                        put("parts", JSONArray().apply {
+                            put(JSONObject().apply { put("text", task) })
+                        })
+                    })
+                })
+            }.toString()
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val raw = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            conn.disconnect()
+            if (code !in 200..299) {
+                AgentCommandCenter.completeAgent(agentId, success = false, result = "Erro HTTP $code")
+                return "Agente '$agentName' falhou (HTTP $code): ${raw.take(200)}"
+            }
+            val answer = JSONObject(raw)
+                .optJSONArray("candidates")?.optJSONObject(0)
+                ?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)
+                ?.optString("text").orEmpty().ifBlank { "Tarefa concluída." }
+            AgentCommandCenter.completeAgent(agentId, success = true, result = answer.take(300))
+            "Agente '$agentName' concluído na Central:\n$answer"
+        } catch (e: Exception) {
+            AgentCommandCenter.completeAgent(agentId, success = false, result = e.message ?: "Erro")
+            "Erro no agente '$agentName': ${e.message}"
+        }
+    }
+
     private fun listDownloads3d(): String {
+
+
         val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
         val files = dir?.listFiles()?.filter { it.isFile && (it.name.endsWith(".glb", true) || it.name.endsWith(".obj", true)) }.orEmpty()
         return if (files.isEmpty()) "Nenhum arquivo .glb ou .obj encontrado em Downloads."
