@@ -174,14 +174,23 @@ fun ChatScreen(
     val liveTokens by GeminiLiveSession.liveTokens.collectAsState()
     val liveTranscript by GeminiLiveSession.liveTranscript.collectAsState()
     val lastMsg = messages.lastOrNull()
-    LaunchedEffect(lastMsg?.id, live, liveCallOn) {
-        if (!live && !liveCallOn && !GeminiLiveSession.isConnected.value && lastMsg != null && lastMsg.role == MessageRole.ASSISTANT && lastMsg.text.isNotBlank()) {
-            com.phoneuse.app.AppDebugLog.log("TTS", "Voz Neural lendo resposta (${lastMsg.text.length} chars)")
+    LaunchedEffect(messages.size, lastMsg?.id, live, liveCallOn) {
+        val summaryLines = messages.takeLast(8).mapNotNull { m ->
+            val who = if (m.role == MessageRole.USER) "Eduardo" else "Giovanna (Chat)"
+            val clean = m.text.trim()
+            if (clean.isBlank()) null else "$who: ${clean.take(300)}"
+        }
+        val arrivedNow = !live && lastMsg != null && lastMsg.role == MessageRole.ASSISTANT && lastMsg.text.isNotBlank()
+        GeminiLiveSession.syncChatContext(context, summaryLines, notifyIfInCall = arrivedNow && liveCallOn)
+
+        if (arrivedNow && !liveCallOn && !GeminiLiveSession.isConnected.value) {
+            com.phoneuse.app.AppDebugLog.log("TTS", "Voz Neural lendo resposta (${lastMsg!!.text.length} chars)")
             GiovannaSpeaker.speak(context, lastMsg.text)
         } else if (liveCallOn && lastMsg != null && lastMsg.role == MessageRole.ASSISTANT) {
             com.phoneuse.app.AppDebugLog.log("TTS_BLOCKED", "Voz Neural bloqueada durante Chamada Ao Vivo")
         }
     }
+
 
 
     fun submit() {
