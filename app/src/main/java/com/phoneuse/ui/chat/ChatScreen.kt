@@ -231,7 +231,7 @@ fun ChatScreen(
 
             if (imageUris.isNotEmpty()) {
                 GeminiLiveSession.sendImageAndTextInCall(context, imageUris, caption)
-                pending.toList().forEach { runCatching { vm.detach(it.id) } }
+              pending.toList().forEach { runCatching { vm.detach(it) } }
             } else {
                 GeminiLiveSession.sendTextInCall(caption)
             }
