@@ -973,6 +973,12 @@ object GeminiLiveSession {
 
     private fun runTermuxDirect(comando: String): String {
         return try {
+            val savedKey = appContext?.let { getLiveApiKey(it) }.orEmpty()
+            val fullCmd = if (savedKey.isNotBlank()) {
+                "export GOOGLE_API_KEY='$savedKey' GEMINI_API_KEY='$savedKey'; $comando"
+            } else {
+                comando
+            }
             val url = URL("http://127.0.0.1:8080")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -981,7 +987,8 @@ object GeminiLiveSession {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
             }
-            val payload = JSONObject().apply { put("comando", comando) }.toString()
+            val payload = JSONObject().apply { put("comando", fullCmd) }.toString()
+
             conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
             val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
             val raw = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
