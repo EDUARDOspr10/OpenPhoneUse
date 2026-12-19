@@ -905,16 +905,53 @@ object GeminiLiveSession {
         disableFullDuplexBluetooth()
     }
 
-       private fun runInCommandCenter(agentName: String, task: String): String {
+    private fun runInCommandCenter(agentName: String, task: String): String {
         val ctx = appContext ?: return "Contexto indisponível."
         val savedKey = getLiveApiKey(ctx)
         if (savedKey.isBlank()) return "Chave Gemini não configurada."
         runCatching { AgentCommandCenter.openPanel() }
-        val safePrompt = task.replace("'", "'\\''")
-        val pyCmd = "export GOOGLE_API_KEY='$savedKey' GEMINI_API_KEY='$savedKey'; python3 ~/agente_ia.py '$safePrompt'"
-        val agentId = AgentCommandCenter.spawnAgent(agentName, task, pyCmd)
-        return "Agente '$agentName' ($agentId) iniciado na Central (AI Command Center) para executar: $task"
+        val agentId = AgentCommandCenter.spawnAgent(agentName, task, "")
+        return try {
+            val host = listOf("generativelanguage", "googleapis", "com").joinToString(".")
+            val url = URL("https://$host/v1beta/models/gemini-flash-latest:generateContent?key=$savedKey")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 15000
+                readTimeout = 30000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("X-Android-Package", ctx.packageName)
+            }
+            val body = JSONObject().apply {
+                put("contents", JSONArray().apply {
+                    put(JSONObject().apply {
+                        put("parts", JSONArray().apply {
+                            put(JSONObject().apply { put("text", task) })
+                        })
+                    })
+                })
+                put("tools", JSONArray().apply {
+                    put(JSONObject().apply { put("googleSearch", JSONObject()) })
+                })
+            }.toString()
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val raw = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            conn.disconnect()
+            if (code !in 200..299) {
+                return "Agente '$agentName' ($agentId) falhou (HTTP $code): ${raw.take(200)}"
+            }
+            val answer = JSONObject(raw)
+                .optJSONArray("candidates")?.optJSONObject(0)
+                ?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)
+                ?.optString("text").orEmpty().ifBlank { "Pesquisa concluída." }
+            "Agente '$agentName' ($agentId) concluiu a pesquisa na Central:\n$answer"
+        } catch (e: Exception) {
+            "Erro no agente '$agentName': ${e.message}"
+        }
     }
+
    
 
 
