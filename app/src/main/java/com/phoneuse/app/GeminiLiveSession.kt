@@ -1073,7 +1073,6 @@ object GeminiLiveSession {
         }
     }
 
-    }
 
     private fun runTermuxDirect(comando: String): String {
         return try {
