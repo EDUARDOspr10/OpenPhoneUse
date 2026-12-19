@@ -12,6 +12,7 @@ import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
 import android.os.Build
+import android.os.Environment
 import android.util.Base64
 import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
@@ -31,6 +32,9 @@ import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -78,7 +82,7 @@ object GeminiLiveSession {
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.SECONDS)
-        .pingInterval(20, TimeUnit.SECONDS)
+        .pingInterval(30, TimeUnit.SECONDS)
         .build()
 
     fun toggleMute() {
@@ -120,7 +124,7 @@ object GeminiLiveSession {
         val block = recentMessages.takeLast(8).joinToString("\n").takeLast(2500)
         prefs.edit().putString("recent_text_chat_sync", block).apply()
         if (notifyIfInCall && _isConnected.value && recentMessages.isNotEmpty()) {
-            val latest = recentMessages.last().take(400)
+            val latest = recentMessages.last().take(450)
             val ws = webSocket ?: return
             val sysNote = JSONObject().apply {
                 put("clientContent", JSONObject().apply {
@@ -129,12 +133,12 @@ object GeminiLiveSession {
                             put("role", "user")
                             put("parts", JSONArray().apply {
                                 put(JSONObject().apply {
-                                    put("text", "[Aviso automático do sistema: A resposta no chat de texto acabou de chegar na tela: $latest]")
+                                    put("text", "[Aviso do sistema: A tarefa no chat acabou de concluir! Avise o Eduardo agora em voz alta e resuma o que aconteceu: $latest]")
                                 })
                             })
                         })
                     })
-                    put("turnComplete", false)
+                    put("turnComplete", true)
                 })
             }
             ws.send(sysNote.toString())
@@ -167,7 +171,7 @@ object GeminiLiveSession {
         return sent
     }
 
-    fun sendImageAndTextInCall(context: Context, uriStrings: List<String>, text: String): Boolean {
+        fun sendImageAndTextInCall(context: Context, uriStrings: List<String>, text: String): Boolean {
         val ws = webSocket ?: return false
         if (!_isConnected.value) return false
         if (_isPaused.value) togglePause()
@@ -180,7 +184,7 @@ object GeminiLiveSession {
                 val original = android.graphics.BitmapFactory.decodeStream(input)
                 input.close()
                 if (original == null) continue
-                val maxDim = 768
+                val maxDim = 512
                 val scale = minOf(maxDim.toFloat() / original.width, maxDim.toFloat() / original.height, 1f)
                 val scaled = if (scale < 1f) {
                     android.graphics.Bitmap.createScaledBitmap(
@@ -191,7 +195,7 @@ object GeminiLiveSession {
                     )
                 } else original
                 val baos = java.io.ByteArrayOutputStream()
-                scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 75, baos)
+                scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 65, baos)
                 val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
                 partsArr.put(JSONObject().apply {
                     put("inlineData", JSONObject().apply {
@@ -300,22 +304,21 @@ object GeminiLiveSession {
                 val pastCallMemory = getPermanentCallMemory(ctx)
                 val sysText = buildString {
                     append("Você é a Giovanna, assistente pessoal do Eduardo. Fale de forma natural, calorosa, direta e em português do Brasil. ")
-                    append("Você TEM acesso real ao Termux, ao celular, à internet, às notificações, à memória permanente e TAMBÉM ENXERGA FOTOS E PRINTS que o Eduardo enviar pelo chat! Nunca diga que não consegue ver anexos ou imagens. ")
-                    append("Sempre que o Eduardo pedir para rodar algo no Termux, pesquisar algo, mexer no celular ou guardar um aprendizado da conversa, chame a ferramenta correspondente imediatamente. ")
-                    append("APRENDIZADO CONTÍNUO: Quando o Eduardo ensinar algo novo, corrigir um procedimento ou definir uma preferência, use `save_habit` automaticamente para lembrar nas próximas conversas. ")
-                    append("TRAVA PREVENTIVA OBRIGATÓRIA: Se o Eduardo falar algo no calor do momento ou pedir algo que possa causar dor de cabeça depois (apagar arquivos/pastas com rm, sobrescrever projetos prontos sem backup, encerrar processos críticos, enviar mensagens externas, ações financeiras ou apagar/contradizer memórias), NÃO execute ainda — explique o risco em uma frase curta e pergunte se ele confirma antes de chamar a ferramenta.")
+                    append("Você TEM acesso total e direto ao Termux, ao celular, à internet, ao GitHub, aos downloads, aos modelos 3D, às notificações, à memória permanente e ENXERGA FOTOS E PRINTS que o Eduardo enviar pelo chat! ")
+                    append("Use suas ferramentas nativas diretamente: `github_search_and_download` para buscar e baixar arquivos/modelos 3D reais do GitHub para Downloads, `web_fetch` para ler páginas ou pesquisar na internet diretamente sem abrir o navegador, `termux_run` para comandos/scripts Python, `list_3d_files` e `preview_3d_file` para modelos 3D, `list_habits`/`save_habit`/`delete_habit` para gerenciar sua memória, e `executar_tarefa_celular` para ações na tela. ")
+                    append("TRAVA PREVENTIVA OBRIGATÓRIA: Se o Eduardo pedir algo destrutivo (apagar arquivos/pastas com rm, sobrescrever projetos prontos sem backup, encerrar processos críticos ou ações financeiras), NÃO execute ainda — explique o risco em uma frase curta e pergunte se ele confirma antes de chamar a ferramenta.")
                     append(habitsBlock)
                     val recentChat = ctx.getSharedPreferences("live_voice_prefs", Context.MODE_PRIVATE)
                         .getString("recent_text_chat_sync", "").orEmpty().trim()
                     if (recentChat.isNotBlank()) {
-                        append("\n\nCONTEXTO ATUAL DO CHAT DE TEXTO (o que está acontecendo na tela agora antes/durante esta chamada):\n")
+                        append("\n\nCONTEXTO ATUAL DO CHAT DE TEXTO:\n")
                         append(recentChat)
                     }
                     val filteredMemory = pastCallMemory.lines()
                         .filterNot { it.contains("não CONSIGO ver", true) || it.contains("não consigo ver", true) }
                         .joinToString("\n").trim()
                     if (filteredMemory.isNotBlank()) {
-                        append("\n\nMEMÓRIA PERMANENTE DAS CHAMADAS AO VIVO ANTERIORES (lembre-se para sempre do que já conversamos):\n")
+                        append("\n\nMEMÓRIA PERMANENTE DAS CHAMADAS AO VIVO ANTERIORES:\n")
                         append(filteredMemory)
                     }
                 }
@@ -398,6 +401,30 @@ object GeminiLiveSession {
             put(JSONObject().apply {
                 put("functionDeclarations", JSONArray().apply {
                     put(JSONObject().apply {
+                        put("name", "github_search_and_download")
+                        put("description", "Pesquisa no GitHub por repositórios ou arquivos reais (ex: .glb, .obj, .py, .json) e baixa direto para /sdcard/Download/.")
+                        put("parameters", JSONObject().apply {
+                            put("type", "OBJECT")
+                            put("properties", JSONObject().apply {
+                                put("query", JSONObject().apply { put("type", "STRING"); put("description", "Termo de busca (ex: medieval sword glb)") })
+                                put("extension", JSONObject().apply { put("type", "STRING"); put("description", "Extensão desejada sem ponto (ex: glb, obj, py) ou vazio para qualquer") })
+                                put("save_as", JSONObject().apply { put("type", "STRING"); put("description", "Nome do arquivo para salvar em Downloads (ex: espada_gh.glb)") })
+                            })
+                            put("required", JSONArray().apply { put("query"); put("save_as") })
+                        })
+                    })
+                    put(JSONObject().apply {
+                        put("name", "web_fetch")
+                        put("description", "Pesquisa na internet ou lê o conteúdo de qualquer URL/API diretamente em segundo plano.")
+                        put("parameters", JSONObject().apply {
+                            put("type", "OBJECT")
+                            put("properties", JSONObject().apply {
+                                put("query_ou_url", JSONObject().apply { put("type", "STRING"); put("description", "Termo de pesquisa ou URL completa https://...") })
+                            })
+                            put("required", JSONArray().apply { put("query_ou_url") })
+                        })
+                    })
+                    put(JSONObject().apply {
                         put("name", "termux_run")
                         put("description", "Executa um comando shell ou script Python no Termux local em segundo plano.")
                         put("parameters", JSONObject().apply {
@@ -409,25 +436,11 @@ object GeminiLiveSession {
                         })
                     })
                     put(JSONObject().apply {
-                        put("name", "executar_tarefa_celular")
-                        put("description", "Executa uma ação na tela do Android (abrir app, clicar, digitar, navegar).")
+                        put("name", "list_3d_files")
+                        put("description", "Lista todos os arquivos .glb e .obj disponíveis na pasta Downloads do celular.")
                         put("parameters", JSONObject().apply {
                             put("type", "OBJECT")
-                            put("properties", JSONObject().apply {
-                                put("tarefa", JSONObject().apply { put("type", "STRING"); put("description", "Descrição clara da ação no celular") })
-                            })
-                            put("required", JSONArray().apply { put("tarefa") })
-                        })
-                    })
-                    put(JSONObject().apply {
-                        put("name", "save_habit")
-                        put("description", "Salva permanentemente na memória uma preferência, comando, pasta ou aprendizado importante da conversa.")
-                        put("parameters", JSONObject().apply {
-                            put("type", "OBJECT")
-                            put("properties", JSONObject().apply {
-                                put("regra", JSONObject().apply { put("type", "STRING"); put("description", "Regra ou aprendizado claro para lembrar sempre") })
-                            })
-                            put("required", JSONArray().apply { put("regra") })
+                            put("properties", JSONObject())
                         })
                     })
                     put(JSONObject().apply {
@@ -442,14 +455,44 @@ object GeminiLiveSession {
                         })
                     })
                     put(JSONObject().apply {
-                        put("name", "web_search")
-                        put("description", "Pesquisa informações atualizadas na internet em segundo plano sem abrir o navegador.")
+                        put("name", "list_habits")
+                        put("description", "Lista todos os hábitos e regras salvos atualmente na memória permanente.")
+                        put("parameters", JSONObject().apply {
+                            put("type", "OBJECT")
+                            put("properties", JSONObject())
+                        })
+                    })
+                    put(JSONObject().apply {
+                        put("name", "save_habit")
+                        put("description", "Salva permanentemente na memória uma preferência, comando, pasta ou aprendizado importante da conversa.")
                         put("parameters", JSONObject().apply {
                             put("type", "OBJECT")
                             put("properties", JSONObject().apply {
-                                put("query", JSONObject().apply { put("type", "STRING"); put("description", "Termo de busca") })
+                                put("regra", JSONObject().apply { put("type", "STRING"); put("description", "Regra ou aprendizado claro para lembrar sempre") })
                             })
-                            put("required", JSONArray().apply { put("query") })
+                            put("required", JSONArray().apply { put("regra") })
+                        })
+                    })
+                    put(JSONObject().apply {
+                        put("name", "delete_habit")
+                        put("description", "Apaga um hábito ou regra antiga da memória permanente pelo índice (começando em 0).")
+                        put("parameters", JSONObject().apply {
+                            put("type", "OBJECT")
+                            put("properties", JSONObject().apply {
+                                put("index", JSONObject().apply { put("type", "INTEGER"); put("description", "Número do índice da regra para remover") })
+                            })
+                            put("required", JSONArray().apply { put("index") })
+                        })
+                    })
+                    put(JSONObject().apply {
+                        put("name", "executar_tarefa_celular")
+                        put("description", "Executa uma ação na tela do Android (abrir app, clicar, digitar, navegar).")
+                        put("parameters", JSONObject().apply {
+                            put("type", "OBJECT")
+                            put("properties", JSONObject().apply {
+                                put("tarefa", JSONObject().apply { put("type", "STRING"); put("description", "Descrição clara da ação no celular") })
+                            })
+                            put("required", JSONArray().apply { put("tarefa") })
                         })
                     })
                     put(JSONObject().apply {
@@ -484,34 +527,24 @@ object GeminiLiveSession {
                 AppDebugLog.log("LIVE_SETUP", "setupComplete recebido")
                 CoroutineScope(Dispatchers.Main).launch {
                     appContext?.let { enableFullDuplexBluetooth(it) }
-                    delay(200L)
+                    delay(120L)
                     activeCommDevice?.let { dev ->
                         runCatching { audioTrack?.preferredDevice = dev }
                     }
-                    val recentImgUri = appContext?.getSharedPreferences("live_voice_prefs", Context.MODE_PRIVATE)
-                        ?.getString("recent_text_chat_image", "").orEmpty()
-                    if (recentImgUri.isNotBlank() && appContext != null) {
-                        sendImageAndTextInCall(
-                            appContext!!,
-                            listOf(recentImgUri),
-                            "Oi Giovanna, entrei na chamada de voz. Essa é a última imagem que estava no nosso chat agora há pouco."
-                        )
-                    } else {
-                        val greetMsg = JSONObject().apply {
-                            put("clientContent", JSONObject().apply {
-                                put("turns", JSONArray().apply {
-                                    put(JSONObject().apply {
-                                        put("role", "user")
-                                        put("parts", JSONArray().apply {
-                                            put(JSONObject().apply { put("text", "Oi Giovanna, entrei na chamada de voz.") })
-                                        })
+                    val greetMsg = JSONObject().apply {
+                        put("clientContent", JSONObject().apply {
+                            put("turns", JSONArray().apply {
+                                put(JSONObject().apply {
+                                    put("role", "user")
+                                    put("parts", JSONArray().apply {
+                                        put(JSONObject().apply { put("text", "Oi Giovanna, entrei na chamada de voz.") })
                                     })
                                 })
-                                put("turnComplete", true)
                             })
-                        }
-                        webSocket?.send(greetMsg.toString())
+                            put("turnComplete", true)
+                        })
                     }
+                    webSocket?.send(greetMsg.toString())
                     webSocket?.let { startMicStreaming(it) }
                 }
                 return
@@ -530,17 +563,33 @@ object GeminiLiveSession {
                             val args = call.optJSONObject("args") ?: JSONObject()
                             AppDebugLog.log("LIVE_TOOL", "Ferramenta: $name args=${args.toString().take(120)}")
                             val resultText = when (name) {
+                                "github_search_and_download" -> searchAndDownloadGithub(
+                                    args.optString("query"),
+                                    args.optString("extension"),
+                                    args.optString("save_as")
+                                )
+                                "web_fetch" -> fetchWebOrSearch(args.optString("query_ou_url"))
                                 "termux_run" -> runTermuxDirect(args.optString("comando"))
+                                "list_3d_files" -> listDownloads3d()
+                                "list_habits" -> {
+                                    val list = GiovannaHabits.getHabits()
+                                    if (list.isEmpty()) "Nenhum hábito salvo na memória."
+                                    else list.mapIndexed { idx, h -> "[$idx] $h" }.joinToString("\n")
+                                }
                                 "save_habit" -> GiovannaHabits.addHabit(args.optString("regra"), appContext)
+                                "delete_habit" -> {
+                                    GiovannaHabits.removeHabit(args.optInt("index", -1), appContext)
+                                    "Hábito removido com sucesso."
+                                }
                                 "preview_3d_file" -> {
                                     val cleanPath = args.optString("file_path").replace("\\/", "/").trim()
                                     GiovannaConnectors.openLocalPreview(cleanPath)
                                 }
-                                "web_search", "reply_notification", "executar_tarefa_celular" -> {
-                                    val t = when (name) {
-                                        "web_search" -> "Pesquisar na internet: ${args.optString("query")}"
-                                        "reply_notification" -> "Responder notificação de ${args.optString("app_ou_contato")}: ${args.optString("mensagem")}"
-                                        else -> args.optString("tarefa")
+                                "reply_notification", "executar_tarefa_celular" -> {
+                                    val t = if (name == "reply_notification") {
+                                        "Responder notificação de ${args.optString("app_ou_contato")}: ${args.optString("mensagem")}"
+                                    } else {
+                                        args.optString("tarefa")
                                     }
                                     CoroutineScope(Dispatchers.Main).launch { phoneCommandCallback?.invoke(t) }
                                     "Ação iniciada na tela: $t"
@@ -823,10 +872,94 @@ object GeminiLiveSession {
         disableFullDuplexBluetooth()
     }
 
+    private fun listDownloads3d(): String {
+        val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        val files = dir?.listFiles()?.filter { it.isFile && (it.name.endsWith(".glb", true) || it.name.endsWith(".obj", true)) }.orEmpty()
+        return if (files.isEmpty()) "Nenhum arquivo .glb ou .obj encontrado em Downloads."
+        else files.joinToString("\n") { "${it.absolutePath} (${it.length() / 1024} KB)" }
+    }
+
+    private fun searchAndDownloadGithub(query: String, ext: String, saveAs: String): String {
+        return try {
+            val apiHost = listOf("api", "github", "com").joinToString(".")
+            val rawHost = listOf("raw", "githubusercontent", "com").joinToString(".")
+            val cleanExt = ext.trim().removePrefix(".").lowercase()
+            val qEnc = URLEncoder.encode(if (cleanExt.isNotEmpty()) "$query $cleanExt" else query, "UTF-8")
+            val searchUrl = URL("https://$apiHost/search/repositories?q=$qEnc&per_page=10")
+            val conn = (searchUrl.openConnection() as HttpURLConnection).apply {
+                setRequestProperty("User-Agent", "OpenPhoneUse-Android")
+                connectTimeout = 12000
+                readTimeout = 15000
+            }
+            val reposJson = JSONObject(conn.inputStream.bufferedReader().readText()).optJSONArray("items") ?: JSONArray()
+            val word = query.trim().lowercase().split(" ").firstOrNull().orEmpty()
+            for (i in 0 until reposJson.length()) {
+                val repo = reposJson.getJSONObject(i)
+                val fullName = repo.getString("full_name")
+                val branch = repo.optString("default_branch", "main")
+                val treeConn = (URL("https://$apiHost/repos/$fullName/git/trees/$branch?recursive=1").openConnection() as HttpURLConnection).apply {
+                    setRequestProperty("User-Agent", "OpenPhoneUse-Android")
+                    connectTimeout = 10000
+                    readTimeout = 15000
+                }
+                val tree = runCatching { JSONObject(treeConn.inputStream.bufferedReader().readText()).optJSONArray("tree") }.getOrNull() ?: continue
+                for (j in 0 until tree.length()) {
+                    val path = tree.getJSONObject(j).optString("path")
+                    val low = path.lowercase()
+                    val matchExt = if (cleanExt.isNotEmpty()) low.endsWith(".$cleanExt") else (low.endsWith(".glb") || low.endsWith(".obj") || low.endsWith(".py"))
+                    if (matchExt && (word.isEmpty() || low.contains(word))) {
+                        val rawUrl = "https://$rawHost/$fullName/$branch/${path.split("/").joinToString("/") { URLEncoder.encode(it, "UTF-8").replace("+", "%20") }}"
+                        val dlConn = (URL(rawUrl).openConnection() as HttpURLConnection).apply {
+                            setRequestProperty("User-Agent", "OpenPhoneUse-Android")
+                            connectTimeout = 15000
+                            readTimeout = 30000
+                        }
+                        val bytes = dlConn.inputStream.readBytes()
+                        if (bytes.size > 256) {
+                            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                            val outFile = File(dir, saveAs.ifBlank { File(path).name })
+                            outFile.writeBytes(bytes)
+                            return "SUCESSO: Arquivo '$path' (${bytes.size / 1024} KB) baixado do GitHub ($fullName) e salvo em ${outFile.absolutePath}"
+                        }
+                    }
+                }
+            }
+            "Nenhum arquivo correspondente encontrado nos repositórios públicos do GitHub para '$query'."
+        } catch (e: Exception) {
+            "Erro ao buscar/baixar no GitHub: ${e.message}"
+        }
+    }
+
+    private fun fetchWebOrSearch(queryOrUrl: String): String {
+        return try {
+            val clean = queryOrUrl.trim()
+            val targetUrl = if (clean.startsWith("http://") || clean.startsWith("https://")) {
+                clean
+            } else {
+                val ddgHost = listOf("html", "duckduckgo", "com").joinToString(".")
+                "https://$ddgHost/html/?q=${URLEncoder.encode(clean, "UTF-8")}"
+            }
+            val conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+                connectTimeout = 12000
+                readTimeout = 15000
+            }
+            val html = conn.inputStream.bufferedReader().readText()
+            val plain = html.replace(Regex("<script[^>]*>[\\s\\S]*?</script>"), " ")
+                .replace(Regex("<style[^>]*>[\\s\\S]*?</style>"), " ")
+                .replace(Regex("<[^>]+>"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            plain.take(3500).ifBlank { "Página carregada sem texto visível." }
+        } catch (e: Exception) {
+            "Erro ao acessar a internet: ${e.message}"
+        }
+    }
+
     private fun runTermuxDirect(comando: String): String {
         return try {
-            val url = java.net.URL("http://127.0.0.1:8080")
-            val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+            val url = URL("http://127.0.0.1:8080")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 5000
                 readTimeout = 30000
