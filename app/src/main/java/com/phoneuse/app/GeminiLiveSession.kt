@@ -292,13 +292,15 @@ object GeminiLiveSession {
             }
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                if (ws !== webSocket) return
                 AppDebugLog.log("LIVE_ERR", "Falha WS: ${t.javaClass.simpleName} - ${t.message} (HTTP=${response?.code})")
                 scheduleAutoReconnect(ctx, t.message ?: "Erro de rede")
             }
 
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+                if (ws !== webSocket) return
                 AppDebugLog.log("LIVE_WS", "WS fechado: code=$code reason='$reason'")
-                if (!manualStop && code != 1000) {
+                if (!manualStop) {
                     scheduleAutoReconnect(ctx, reason.ifBlank { "Conexão encerrada ($code)" })
                 } else {
                     CoroutineScope(Dispatchers.Main).launch { stop() }
@@ -637,12 +639,13 @@ object GeminiLiveSession {
                     ws.send(chunk.toString())
                 } else if (now - lastKeepAliveMs > 15000L) {
                     lastKeepAliveMs = now
+                    val silentB64 = Base64.encodeToString(ByteArray(320), Base64.NO_WRAP)
                     val silence = JSONObject().apply {
                         put("realtimeInput", JSONObject().apply {
                             put("mediaChunks", JSONArray().apply {
                                 put(JSONObject().apply {
                                     put("mimeType", "audio/pcm;rate=16000")
-                                    put("data", "AAAA")
+                                    put("data", silentB64)
                                 })
                             })
                         })
