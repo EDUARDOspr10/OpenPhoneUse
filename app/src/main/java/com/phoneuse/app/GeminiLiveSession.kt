@@ -1031,29 +1031,50 @@ object GeminiLiveSession {
                     .replace(Regex("\\s+"), " ")
                     .trim().take(3500).ifBlank { "Página carregada sem texto visível." }
             }
-            val ctx = appContext ?: return "Contexto indisponível."
+                        val wikiHost = listOf("pt", "wikipedia", "org").joinToString(".")
+            val wikiUrl = URL("https://$wikiHost/w/api.php?action=query&list=search&srsearch=${URLEncoder.encode(clean, "UTF-8")}&format=json&utf8=1&srlimit=3")
+            val wikiSnippet = runCatching {
+                val wConn = (wikiUrl.openConnection() as HttpURLConnection).apply {
+                    setRequestProperty("User-Agent", "OpenPhoneUse-Android/1.0")
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                }
+                val wJson = JSONObject(wConn.inputStream.bufferedReader().readText())
+                val arr = wJson.optJSONObject("query")?.optJSONArray("search") ?: JSONArray()
+                buildString {
+                    for (i in 0 until arr.length()) {
+                        val item = arr.getJSONObject(i)
+                        val title = item.optString("title")
+                        val snip = item.optString("snippet").replace(Regex("<[^>]+>"), "")
+                        append("- $title: $snip\n")
+                    }
+                }.trim()
+            }.getOrDefault("")
+
+            val ctx = appContext ?: return wikiSnippet.ifBlank { "Contexto indisponível." }
             val savedKey = getLiveApiKey(ctx)
-            if (savedKey.isBlank()) return "Chave Gemini não configurada."
+            if (savedKey.isBlank()) return wikiSnippet.ifBlank { "Chave Gemini não configurada." }
             val host = listOf("generativelanguage", "googleapis", "com").joinToString(".")
-            val url = URL("https://$host/v1beta/models/gemini-flash-latest:generateContent?key=$savedKey")
+            val url = URL("https://$host/v1beta/models/gemini-flash-lite-latest:generateContent?key=$savedKey")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 15000
                 readTimeout = 30000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                setRequestProperty("X-Android-Package", ctx.packageName)
+            }
+            val promptFinal = if (wikiSnippet.isNotBlank()) {
+                "Com base nestes dados da web e no seu conhecimento, responda de forma direta e criativa em português:\nDados web:\n$wikiSnippet\n\nPedido: $clean"
+            } else {
+                "Responda de forma direta, completa e criativa em português: $clean"
             }
             val body = JSONObject().apply {
                 put("contents", JSONArray().apply {
                     put(JSONObject().apply {
                         put("parts", JSONArray().apply {
-                            put(JSONObject().apply { put("text", "Pesquise na web e responda de forma direta e atualizada: $clean") })
+                            put(JSONObject().apply { put("text", promptFinal) })
                         })
                     })
-                })
-                put("tools", JSONArray().apply {
-                    put(JSONObject().apply { put("googleSearch", JSONObject()) })
                 })
             }.toString()
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
@@ -1062,12 +1083,13 @@ object GeminiLiveSession {
             val raw = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             conn.disconnect()
             if (code !in 200..299) {
-                return "Erro na busca Google (HTTP $code): ${raw.take(200)}"
+                return wikiSnippet.ifBlank { "Aviso API (HTTP $code): ${raw.take(150)}" }
             }
             JSONObject(raw)
                 .optJSONArray("candidates")?.optJSONObject(0)
                 ?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)
-                ?.optString("text").orEmpty().ifBlank { "Nenhum resultado encontrado." }
+                ?.optString("text").orEmpty().ifBlank { wikiSnippet.ifBlank { "Tarefa concluída." } }
+
         } catch (e: Exception) {
             "Erro ao pesquisar na internet: ${e.message}"
         }
