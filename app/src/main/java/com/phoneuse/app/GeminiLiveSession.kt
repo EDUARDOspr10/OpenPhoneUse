@@ -828,11 +828,12 @@ object GeminiLiveSession {
             while (isActive && _isConnected.value) {
                 val chunk = audioQueue.poll(20, TimeUnit.MILLISECONDS)
                 if (chunk == null) {
-                    if (_isSpeaking.value && System.currentTimeMillis() - lastSpeechEndMs > 8000L) {
-                        _isSpeaking.value = false
-                        AppDebugLog.log("LIVE_WATCHDOG", "Fala congelada por 8s — reconectando chamada")
-                        appContext?.let { scheduleAutoReconnect(it, "Stream de áudio congelado") }
-                        break
+                            if (_isSpeaking.value && System.currentTimeMillis() - lastSpeechEndMs > 35000L) {
+                            _isSpeaking.value = false
+                            AppDebugLog.log("LIVE_WATCHDOG", "Fala congelada por 35s — reconectando chamada")
+                            appContext?.let { scheduleAutoReconnect(it, "Stream de áudio congelado") }
+                            break
+                                
                     }
                     continue
                 }
@@ -1313,7 +1314,7 @@ object GeminiLiveSession {
             val status = run.optString("status")
             val conclusion = run.optString("conclusion")
             val htmlUrl = run.optString("html_url")
-            "Último build em '$repo': status=$status, resultado=${conclusion.ifBlank { "em andamento" }}.\nLink: $htmlUrl"
+              "Último build em '$repo': run_id=${run.optLong("id")}, status=$status, resultado=${conclusion.ifBlank { "em andamento" }}.\nLink: $htmlUrl"
         } catch (e: Exception) {
             "Erro ao checar GitHub Actions: ${e.message}"
         }
@@ -1357,7 +1358,9 @@ object GeminiLiveSession {
 
             if (code !in 200..299) return "Falha ao ler Logs do Job $jobId (HTTP $code): ${raw.take(250)}"
             
-            return "Logs do Run $runId (Job $jobId):\n---\n$raw\n---"
+            val tail = raw.lines().takeLast(60).joinToString("\n").take(3500)
+            return "Logs do Run $runId (Job $jobId - últimas 60 linhas):\n---\n$tail\n---"
+            
 
         } catch (e: Exception) {
             "Erro ao ler logs do GitHub para Run $runId: ${e.message}"
