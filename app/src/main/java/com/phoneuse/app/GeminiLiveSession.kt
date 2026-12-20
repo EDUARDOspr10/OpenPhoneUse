@@ -412,8 +412,53 @@ object GeminiLiveSession {
                             put("required", JSONArray().apply { put("nome"); put("tarefa") })
                         })
                     })
+                        put(JSONObject().apply {
+                        put("name", "setup_github_repo")
+                        put("description", "Configura o repositório GitHub (usuario/repositorio) e o Personal Access Token do usuário atual para auto-atualização.")
+                        put("parameters", JSONObject().apply {
+                            put("type", "OBJECT")
+                            put("properties", JSONObject().apply {
+                                put("repo", JSONObject().apply { put("type", "STRING"); put("description", "Dono e nome do repositório (ex: EDUARDOspr10/OpenPhoneUse)") })
+                                put("token", JSONObject().apply { put("type", "STRING"); put("description", "Token PAT do GitHub (github_pat_... ou ghp_...)") })
+                            })
+                            put("required", JSONArray().apply { put("repo"); put("token") })
+                        })
+                    })
+                    put(JSONObject().apply {
+                        put("name", "github_read_file")
+                        put("description", "Lê o conteúdo atual de um arquivo do repositório GitHub configurado pelo usuário.")
+                        put("parameters", JSONObject().apply {
+                            put("type", "OBJECT")
+                            put("properties", JSONObject().apply {
+                                put("path", JSONObject().apply { put("type", "STRING"); put("description", "Caminho do arquivo (ex: app/src/main/java/com/phoneuse/app/GeminiLiveSession.kt)") })
+                            })
+                            put("required", JSONArray().apply { put("path") })
+                        })
+                    })
+                    put(JSONObject().apply {
+                        put("name", "github_update_file")
+                        put("description", "Atualiza um arquivo no repositório GitHub configurado e faz commit (dispara o build do APK no Actions).")
+                        put("parameters", JSONObject().apply {
+                            put("type", "OBJECT")
+                            put("properties", JSONObject().apply {
+                                put("path", JSONObject().apply { put("type", "STRING"); put("description", "Caminho completo do arquivo no repo") })
+                                put("content", JSONObject().apply { put("type", "STRING"); put("description", "Conteúdo completo atualizado do arquivo") })
+                                put("message", JSONObject().apply { put("type", "STRING"); put("description", "Mensagem curta do commit") })
+                            })
+                            put("required", JSONArray().apply { put("path"); put("content"); put("message") })
+                        })
+                    })
+                    put(JSONObject().apply {
+                        put("name", "github_check_build")
+                        put("description", "Verifica o status da última compilação no GitHub Actions do repositório configurado.")
+                        put("parameters", JSONObject().apply {
+                            put("type", "OBJECT")
+                            put("properties", JSONObject())
+                        })
+                    })
                     put(JSONObject().apply {
                         put("name", "github_search_and_download")
+
 
                         put("description", "Pesquisa no GitHub por repositórios ou arquivos reais (ex: .glb, .obj, .py, .json) e baixa direto para /sdcard/Download/.")
                         put("parameters", JSONObject().apply {
@@ -580,6 +625,18 @@ object GeminiLiveSession {
                                     args.optString("nome", "Agente IA"),
                                     args.optString("tarefa")
                                 )
+                                             "setup_github_repo" -> saveGithubConfig(
+                                    args.optString("repo"),
+                                    args.optString("token")
+                                )
+                                "github_read_file" -> githubReadFile(args.optString("path"))
+                                "github_update_file" -> githubUpdateFile(
+                                    args.optString("path"),
+                                    args.optString("content"),
+                                    args.optString("message", "Atualização automática via Giovanna")
+                                )
+                                "github_check_build" -> githubCheckBuild()
+
                             
                                 "github_search_and_download" -> searchAndDownloadGithub(
                                     args.optString("query"),
@@ -1059,6 +1116,128 @@ object GeminiLiveSession {
             "Erro ao pesquisar na internet: ${e.message}"
         }
     }
+    private fun saveGithubConfig(repo: String, token: String): String {
+        val ctx = appContext ?: return "Contexto indisponível."
+        val cleanRepo = repo.trim().removePrefix("https://github.com").removeSuffix("/")
+        val cleanToken = token.trim()
+        if (!cleanRepo.contains("/") || cleanToken.isBlank()) {
+            return "Formato inválido. Informe o repositório como 'usuario/repositorio' e o token válido."
+        }
+        ctx.getSharedPreferences("giovanna_github_prefs", Context.MODE_PRIVATE).edit()
+            .putString("repo", cleanRepo)
+            .putString("token", cleanToken)
+            .apply()
+        return "Repositório '$cleanRepo' e Token do GitHub salvos com sucesso! Agora posso ler arquivos, fazer commits e acompanhar o build do Actions."
+    }
+
+    private fun getGithubConfig(): Pair<String, String>? {
+        val ctx = appContext ?: return null
+        val prefs = ctx.getSharedPreferences("giovanna_github_prefs", Context.MODE_PRIVATE)
+        val repo = prefs.getString("repo", "").orEmpty().trim()
+        val token = prefs.getString("token", "").orEmpty().trim()
+        return if (repo.isNotBlank() && token.isNotBlank()) repo to token else null
+    }
+
+    private fun githubReadFile(path: String): String {
+        val (repo, token) = getGithubConfig() ?: return "GitHub não configurado. Peça ao usuário o repositório (usuario/repo) e o token PAT para chamar setup_github_repo."
+        return try {
+            val cleanPath = path.trim().removePrefix("/")
+            val apiHost = listOf("api", "github", "com").joinToString(".")
+            val url = URL("https://$apiHost/repos/$repo/contents/$cleanPath")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "OpenPhoneUse-Android")
+                connectTimeout = 15000
+                readTimeout = 20000
+            }
+            val code = conn.responseCode
+            val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.readText().orEmpty()
+            conn.disconnect()
+            if (code !in 200..299) return "Erro ao ler '$cleanPath' (HTTP $code): ${raw.take(250)}"
+            val json = JSONObject(raw)
+            val b64 = json.optString("content").replace("\n", "").replace("\r", "")
+            val decoded = String(android.util.Base64.decode(b64, android.util.Base64.DEFAULT), Charsets.UTF_8)
+            "Arquivo '$cleanPath' (${decoded.length} chars):\n$decoded"
+        } catch (e: Exception) {
+            "Erro ao ler arquivo do GitHub: ${e.message}"
+        }
+    }
+
+    private fun githubUpdateFile(path: String, newContent: String, commitMsg: String): String {
+        val (repo, token) = getGithubConfig() ?: return "GitHub não configurado. Configure primeiro com setup_github_repo."
+        return try {
+            val cleanPath = path.trim().removePrefix("/")
+            val apiHost = listOf("api", "github", "com").joinToString(".")
+            val url = URL("https://$apiHost/repos/$repo/contents/$cleanPath")
+            val getConn = (url.openConnection() as HttpURLConnection).apply {
+                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "OpenPhoneUse-Android")
+                connectTimeout = 15000
+                readTimeout = 20000
+            }
+            var sha = ""
+            if (getConn.responseCode in 200..299) {
+                sha = JSONObject(getConn.inputStream.bufferedReader().readText()).optString("sha")
+            }
+            getConn.disconnect()
+
+            val encoded = android.util.Base64.encodeToString(newContent.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
+            val body = JSONObject().apply {
+                put("message", commitMsg.ifBlank { "Atualização via Giovanna" })
+                put("content", encoded)
+                if (sha.isNotBlank()) put("sha", sha)
+            }.toString()
+
+            val putConn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "PUT"
+                doOutput = true
+                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("User-Agent", "OpenPhoneUse-Android")
+                connectTimeout = 15000
+                readTimeout = 25000
+            }
+            putConn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = putConn.responseCode
+            val raw = (if (code in 200..299) putConn.inputStream else putConn.errorStream)?.bufferedReader()?.readText().orEmpty()
+            putConn.disconnect()
+            if (code !in 200..299) return "Falha no commit de '$cleanPath' (HTTP $code): ${raw.take(250)}"
+            "Commit realizado com sucesso em '$cleanPath' no repositório '$repo'! O GitHub Actions iniciou a compilação do novo APK."
+        } catch (e: Exception) {
+            "Erro ao atualizar arquivo no GitHub: ${e.message}"
+        }
+    }
+
+    private fun githubCheckBuild(): String {
+        val (repo, token) = getGithubConfig() ?: return "GitHub não configurado. Configure primeiro com setup_github_repo."
+        return try {
+            val apiHost = listOf("api", "github", "com").joinToString(".")
+            val url = URL("https://$apiHost/repos/$repo/actions/runs?per_page=1")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "OpenPhoneUse-Android")
+                connectTimeout = 15000
+                readTimeout = 20000
+            }
+            val code = conn.responseCode
+            val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.readText().orEmpty()
+            conn.disconnect()
+            if (code !in 200..299) return "Erro ao consultar Actions (HTTP $code): ${raw.take(200)}"
+            val run = JSONObject(raw).optJSONArray("workflow_runs")?.optJSONObject(0)
+                ?: return "Nenhuma execução encontrada no GitHub Actions de '$repo'."
+            val status = run.optString("status")
+            val conclusion = run.optString("conclusion")
+            val htmlUrl = run.optString("html_url")
+            "Último build em '$repo': status=$status, resultado=${conclusion.ifBlank { "em andamento" }}.\nLink: $htmlUrl"
+        } catch (e: Exception) {
+            "Erro ao checar GitHub Actions: ${e.message}"
+        }
+    }
+
 
 
     private fun runTermuxDirect(comando: String): String {
