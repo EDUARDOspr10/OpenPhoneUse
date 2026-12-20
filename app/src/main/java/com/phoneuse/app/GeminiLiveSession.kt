@@ -1323,25 +1323,41 @@ object GeminiLiveSession {
         val (repo, token) = getGithubConfig() ?: return "GitHub não configurado. Configure primeiro com setup_github_repo."
         return try {
             val apiHost = listOf("api", "github", "com").joinToString(".")
-            val url = URL("https://$apiHost/repos/$repo/actions/runs/$runId")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
+
+            // 1. Buscar Job ID
+            var url = URL("https://$apiHost/repos/$repo/actions/runs/$runId/jobs")
+            var conn = (url.openConnection() as HttpURLConnection).apply {
                 setRequestProperty("Authorization", "Bearer $token")
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("User-Agent", "OpenPhoneUse-Android")
                 connectTimeout = 15000
                 readTimeout = 20000
             }
-            val code = conn.responseCode
-            val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.readText().orEmpty()
+            var code = conn.responseCode
+            var raw = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.readText().orEmpty()
             conn.disconnect()
-            if (code !in 200..299) return "Falha ao buscar detalhes do Run $runId (HTTP $code): ${raw.take(250)}"
+            if (code !in 200..299) return "Falha ao buscar Jobs para Run $runId (HTTP $code): ${raw.take(250)}"
+
+            val jobs = JSONObject(raw).optJSONArray("jobs")
+            if (jobs == null || jobs.length() == 0) return "Nenhum job encontrado para o Run $runId."
+            val jobId = jobs.optJSONObject(0)?.optString("id") ?: return "Job ID não encontrado."
+
+            // 2. Buscar Logs do Job (texto puro)
+            url = URL("https://$apiHost/repos/$repo/actions/jobs/$jobId/logs")
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "OpenPhoneUse-Android")
+                connectTimeout = 15000
+                readTimeout = 25000
+            }
+            code = conn.responseCode
+            raw = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.readText().orEmpty()
+            conn.disconnect()
+
+            if (code !in 200..299) return "Falha ao ler Logs do Job $jobId (HTTP $code): ${raw.take(250)}"
             
-            val runJson = JSONObject(raw)
-            val status = runJson.optString("status")
-            val conclusion = runJson.optString("conclusion")
-            val logsUrl = runJson.optString("logs_url")
-            
-            "Status do Run $runId: $status, Resultado: ${conclusion.ifBlank { "em andamento" }}. Link para Logs (ZIP): $logsUrl"
+            return "Logs do Run $runId (Job $jobId):\n---\n$raw\n---"
 
         } catch (e: Exception) {
             "Erro ao ler logs do GitHub para Run $runId: ${e.message}"
