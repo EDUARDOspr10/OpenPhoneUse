@@ -1302,6 +1302,35 @@ object GeminiLiveSession {
         }
     }
 
+    private fun githubReadBuildLogs(runId: String): String {
+        val (repo, token) = getGithubConfig() ?: return "GitHub não configurado. Configure primeiro com setup_github_repo."
+        return try {
+            val apiHost = listOf("api", "github", "com").joinToString(".")
+            val url = URL("https://$apiHost/repos/$repo/actions/runs/$runId")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "OpenPhoneUse-Android")
+                connectTimeout = 15000
+                readTimeout = 20000
+            }
+            val code = conn.responseCode
+            val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.readText().orEmpty()
+            conn.disconnect()
+            if (code !in 200..299) return "Falha ao buscar detalhes do Run $runId (HTTP $code): ${raw.take(250)}"
+            
+            val runJson = JSONObject(raw)
+            val status = runJson.optString("status")
+            val conclusion = runJson.optString("conclusion")
+            val logsUrl = runJson.optString("logs_url")
+            
+            "Status do Run $runId: $status, Resultado: ${conclusion.ifBlank { "em andamento" }}. Link para Logs (ZIP): $logsUrl"
+
+        } catch (e: Exception) {
+            "Erro ao ler logs do GitHub para Run $runId: ${e.message}"
+        }
+    }
+
 
 
     private fun runTermuxDirect(comando: String): String {
