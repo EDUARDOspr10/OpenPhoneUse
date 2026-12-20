@@ -829,7 +829,7 @@ object GeminiLiveSession {
             while (isActive && _isConnected.value) {
                 val chunk = audioQueue.poll(20, TimeUnit.MILLISECONDS)
                 if (chunk == null) {
-                            if (_isSpeaking.value && System.currentTimeMillis() - lastSpeechEndMs > 35000L) {
+                            if (_isSpeaking.value && System.currentTimeMillis() - lastSpeechEndMs > 60000L) {
                             _isSpeaking.value = false
                             AppDebugLog.log("LIVE_WATCHDOG", "Fala congelada por 35s — reconectando chamada")
                             appContext?.let { scheduleAutoReconnect(it, "Stream de áudio congelado") }
