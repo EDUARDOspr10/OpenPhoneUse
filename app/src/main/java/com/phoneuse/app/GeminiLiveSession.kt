@@ -1051,18 +1051,18 @@ object GeminiLiveSession {
                 }.trim()
             }.getOrDefault("")
 
-                val ctx = appContext ?: return wikiSnippet.ifBlank { "Contexto indisponível." }
-            val prefsDir = File(ctx.applicationInfo.dataDir, "shared_prefs")
-            val savedKey = prefsDir.listFiles().orEmpty()
-                .mapNotNull { runCatching { ctx.getSharedPreferences(it.nameWithoutExtension, Context.MODE_PRIVATE) }.getOrNull() }
-                .flatMap { it.all.values }
-                .mapNotNull { it?.toString()?.trim() }
-                .firstOrNull { it.startsWith("AIza") }
-                .orEmpty()
-            if (savedKey.isBlank()) return wikiSnippet.ifBlank { "Nenhuma chave AIza encontrada para pesquisa." }
+                        val ctx = appContext ?: return wikiSnippet.ifBlank { "Contexto indisponível." }
+            val savedKey = getLiveApiKey(ctx)
+            if (savedKey.isBlank()) return wikiSnippet.ifBlank { "Chave Gemini não configurada." }
+            val url = if (savedKey.startsWith("AQ.")) {
+                val vHost = listOf("aiplatform", "googleapis", "com").joinToString(".")
+                URL("https://$vHost/v1/publishers/google/models/gemini-2.5-flash-lite:generateContent?key=$savedKey")
+            } else {
+                val gHost = listOf("generativelanguage", "googleapis", "com").joinToString(".")
+                URL("https://$gHost/v1beta/models/gemini-flash-lite-latest:generateContent?key=$savedKey")
+            }
 
-            val host = listOf("generativelanguage", "googleapis", "com").joinToString(".")
-            val url = URL("https://$host/v1beta/models/gemini-flash-lite-latest:generateContent?key=$savedKey")
+        
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 15000
