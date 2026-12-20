@@ -680,6 +680,7 @@ object GeminiLiveSession {
                                     args.optString("message", "Atualização automática via Giovanna")
                                 )
                                 "github_check_build" -> githubCheckBuild()
+                                "github_read_build_logs" -> githubReadBuildLogs(args.optString("run_id"))
 
                             
                                 "github_search_and_download" -> searchAndDownloadGithub(
