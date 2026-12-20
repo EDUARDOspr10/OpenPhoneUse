@@ -1227,7 +1227,6 @@ object GeminiLiveSession {
         }
     }
 
-    }
 
     private fun githubUpdateFile(path: String, newContent: String, commitMsg: String): String {
         val (repo, token) = getGithubConfig() ?: return "GitHub não configurado. Configure primeiro com setup_github_repo."
