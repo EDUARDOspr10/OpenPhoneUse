@@ -489,6 +489,22 @@ object GeminiLiveSession {
                         })
                     })
                     put(JSONObject().apply {
+                        put("name", "github_read_build_logs")
+                        put("description", "Lê os logs de uma execução específica (run_id) do GitHub Actions para verificar erros.")
+                        put("parameters", JSONObject().apply {
+                            put("type", "OBJECT")
+                            put("properties", JSONObject().apply {
+                                put("run_id", JSONObject().apply {
+                                    put("type", "string")
+                                    put("description", "ID da execução (run_id) do build do GitHub Actions.")
+                                })
+                            })
+                            put("required", JSONArray().apply {
+                                put("run_id")
+                            })
+                        })
+                    })
+                    put(JSONObject().apply {
                         put("name", "web_fetch")
                         put("description", "Pesquisa na internet ou lê o conteúdo de qualquer URL/API diretamente em segundo plano.")
                         put("parameters", JSONObject().apply {
