@@ -1051,9 +1051,16 @@ object GeminiLiveSession {
                 }.trim()
             }.getOrDefault("")
 
-            val ctx = appContext ?: return wikiSnippet.ifBlank { "Contexto indisponível." }
-            val savedKey = getLiveApiKey(ctx)
-            if (savedKey.isBlank()) return wikiSnippet.ifBlank { "Chave Gemini não configurada." }
+                val ctx = appContext ?: return wikiSnippet.ifBlank { "Contexto indisponível." }
+            val prefsDir = File(ctx.applicationInfo.dataDir, "shared_prefs")
+            val savedKey = prefsDir.listFiles().orEmpty()
+                .mapNotNull { runCatching { ctx.getSharedPreferences(it.nameWithoutExtension, Context.MODE_PRIVATE) }.getOrNull() }
+                .flatMap { it.all.values }
+                .mapNotNull { it?.toString()?.trim() }
+                .firstOrNull { it.startsWith("AIza") }
+                .orEmpty()
+            if (savedKey.isBlank()) return wikiSnippet.ifBlank { "Nenhuma chave AIza encontrada para pesquisa." }
+
             val host = listOf("generativelanguage", "googleapis", "com").joinToString(".")
             val url = URL("https://$host/v1beta/models/gemini-flash-lite-latest:generateContent?key=$savedKey")
             val conn = (url.openConnection() as HttpURLConnection).apply {
