@@ -424,30 +424,47 @@ object GeminiLiveSession {
                             put("required", JSONArray().apply { put("repo"); put("token") })
                         })
                     })
-                    put(JSONObject().apply {
+                                        put(JSONObject().apply {
                         put("name", "github_read_file")
-                        put("description", "Lê o conteúdo atual de um arquivo do repositório GitHub configurado pelo usuário.")
+                        put("description", "Lê um intervalo de linhas de um arquivo do repositório GitHub (máx 150 linhas por vez para não sobrecarregar a chamada).")
                         put("parameters", JSONObject().apply {
                             put("type", "OBJECT")
                             put("properties", JSONObject().apply {
-                                put("path", JSONObject().apply { put("type", "STRING"); put("description", "Caminho do arquivo (ex: app/src/main/java/com/phoneuse/app/GeminiLiveSession.kt)") })
+                                put("path", JSONObject().apply { put("type", "STRING"); put("description", "Caminho do arquivo") })
+                                put("start_line", JSONObject().apply { put("type", "INTEGER"); put("description", "Linha inicial (padrão 1)") })
+                                put("end_line", JSONObject().apply { put("type", "INTEGER"); put("description", "Linha final (padrão 150)") })
                             })
                             put("required", JSONArray().apply { put("path") })
                         })
                     })
                     put(JSONObject().apply {
+                        put("name", "github_patch_file")
+                        put("description", "Substitui um trecho exato dentro de um arquivo no GitHub e faz commit sem precisar enviar o arquivo inteiro (ideal para arquivos grandes).")
+                        put("parameters", JSONObject().apply {
+                            put("type", "OBJECT")
+                            put("properties", JSONObject().apply {
+                                put("path", JSONObject().apply { put("type", "STRING"); put("description", "Caminho do arquivo no repo") })
+                                put("find_text", JSONObject().apply { put("type", "STRING"); put("description", "Trecho exato atual que será substituído") })
+                                put("replace_text", JSONObject().apply { put("type", "STRING"); put("description", "Novo código que entrará no lugar") })
+                                put("message", JSONObject().apply { put("type", "STRING"); put("description", "Mensagem do commit") })
+                            })
+                            put("required", JSONArray().apply { put("path"); put("find_text"); put("replace_text"); put("message") })
+                        })
+                    })
+                    put(JSONObject().apply {
                         put("name", "github_update_file")
-                        put("description", "Atualiza um arquivo no repositório GitHub configurado e faz commit (dispara o build do APK no Actions).")
+                        put("description", "Cria ou sobrescreve um arquivo curto inteiro no repositório GitHub e faz commit.")
                         put("parameters", JSONObject().apply {
                             put("type", "OBJECT")
                             put("properties", JSONObject().apply {
                                 put("path", JSONObject().apply { put("type", "STRING"); put("description", "Caminho completo do arquivo no repo") })
-                                put("content", JSONObject().apply { put("type", "STRING"); put("description", "Conteúdo completo atualizado do arquivo") })
+                                put("content", JSONObject().apply { put("type", "STRING"); put("description", "Conteúdo completo do arquivo") })
                                 put("message", JSONObject().apply { put("type", "STRING"); put("description", "Mensagem curta do commit") })
                             })
                             put("required", JSONArray().apply { put("path"); put("content"); put("message") })
                         })
                     })
+
                     put(JSONObject().apply {
                         put("name", "github_check_build")
                         put("description", "Verifica o status da última compilação no GitHub Actions do repositório configurado.")
@@ -629,7 +646,18 @@ object GeminiLiveSession {
                                     args.optString("repo"),
                                     args.optString("token")
                                 )
-                                "github_read_file" -> githubReadFile(args.optString("path"))
+                                            "github_read_file" -> githubReadFile(
+                                    args.optString("path"),
+                                    args.optInt("start_line", 1),
+                                    args.optInt("end_line", 150)
+                                )
+                                "github_patch_file" -> githubPatchFile(
+                                    args.optString("path"),
+                                    args.optString("find_text"),
+                                    args.optString("replace_text"),
+                                    args.optString("message", "Patch cirúrgico via Giovanna")
+                                )
+
                                 "github_update_file" -> githubUpdateFile(
                                     args.optString("path"),
                                     args.optString("content"),
@@ -1138,8 +1166,8 @@ object GeminiLiveSession {
         return if (repo.isNotBlank() && token.isNotBlank()) repo to token else null
     }
 
-    private fun githubReadFile(path: String): String {
-        val (repo, token) = getGithubConfig() ?: return "GitHub não configurado. Peça ao usuário o repositório (usuario/repo) e o token PAT para chamar setup_github_repo."
+        private fun githubReadFile(path: String, startLine: Int = 1, endLine: Int = 150): String {
+        val (repo, token) = getGithubConfig() ?: return "GitHub não configurado. Configure primeiro com setup_github_repo."
         return try {
             val cleanPath = path.trim().removePrefix("/")
             val apiHost = listOf("api", "github", "com").joinToString(".")
@@ -1158,10 +1186,47 @@ object GeminiLiveSession {
             val json = JSONObject(raw)
             val b64 = json.optString("content").replace("\n", "").replace("\r", "")
             val decoded = String(android.util.Base64.decode(b64, android.util.Base64.DEFAULT), Charsets.UTF_8)
-            "Arquivo '$cleanPath' (${decoded.length} chars):\n$decoded"
+            val lines = decoded.lines()
+            val s = startLine.coerceIn(1, lines.size.coerceAtLeast(1))
+            val e = endLine.coerceIn(s, (s + 160).coerceAtMost(lines.size.coerceAtLeast(1)))
+            val slice = lines.subList(s - 1, e).mapIndexed { idx, l -> "${s + idx}: $l" }.joinToString("\n")
+            "Arquivo '$cleanPath' (total ${lines.size} linhas | mostrando $s..$e):\n$slice"
         } catch (e: Exception) {
             "Erro ao ler arquivo do GitHub: ${e.message}"
         }
+    }
+
+    private fun githubPatchFile(path: String, findText: String, replaceText: String, commitMsg: String): String {
+        val (repo, token) = getGithubConfig() ?: return "GitHub não configurado. Configure primeiro com setup_github_repo."
+        if (findText.isBlank()) return "find_text vazio."
+        return try {
+            val cleanPath = path.trim().removePrefix("/")
+            val apiHost = listOf("api", "github", "com").joinToString(".")
+            val url = URL("https://$apiHost/repos/$repo/contents/$cleanPath")
+            val getConn = (url.openConnection() as HttpURLConnection).apply {
+                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "OpenPhoneUse-Android")
+                connectTimeout = 15000
+                readTimeout = 20000
+            }
+            val code = getConn.responseCode
+            val raw = (if (code in 200..299) getConn.inputStream else getConn.errorStream)?.bufferedReader()?.readText().orEmpty()
+            getConn.disconnect()
+            if (code !in 200..299) return "Erro ao ler '$cleanPath' para patch (HTTP $code): ${raw.take(200)}"
+            val json = JSONObject(raw)
+            val b64 = json.optString("content").replace("\n", "").replace("\r", "")
+            val currentContent = String(android.util.Base64.decode(b64, android.util.Base64.DEFAULT), Charsets.UTF_8)
+            if (!currentContent.contains(findText)) {
+                return "Trecho 'find_text' não encontrado exatamente em '$cleanPath'. Leia as linhas exatas com github_read_file antes de aplicar o patch."
+            }
+            val updatedContent = currentContent.replaceFirst(findText, replaceText)
+            githubUpdateFile(cleanPath, updatedContent, commitMsg)
+        } catch (e: Exception) {
+            "Erro no patch de '$path': ${e.message}"
+        }
+    }
+
     }
 
     private fun githubUpdateFile(path: String, newContent: String, commitMsg: String): String {
