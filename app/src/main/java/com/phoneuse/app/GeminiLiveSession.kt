@@ -695,6 +695,8 @@ object GeminiLiveSession {
                                 "github_check_build" -> githubCheckBuild()
                                 "github_read_build_logs" -> githubReadBuildLogs(args.optString("run_id"))
 
+                                "delegate_code_task" -> delegateCodeTask(args.optString("path"), args.optString("instruction"))
+
                             
                                 "github_search_and_download" -> searchAndDownloadGithub(
                                     args.optString("query"),
