@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.foundation.border
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -84,6 +85,7 @@ fun BuildHistoryDialog(
     httpClient: OkHttpClient = AppGraph.http,
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val prefs = remember { context.getSharedPreferences(GITHUB_PREFS_NAME, Context.MODE_PRIVATE) }
     var refreshTick by remember { mutableIntStateOf(0) }
     var showConfig by remember { mutableStateOf(false) }
@@ -154,17 +156,35 @@ fun BuildHistoryDialog(
                             .border(1.dp, Color(0xFF475569), RoundedCornerShape(8.dp))
                             .padding(10.dp)
                     )
-                    TextButton(
-                        onClick = {
-                            prefs.edit()
-                                .putString(KEY_REPO, repoInput.trim())
-                                .putString(KEY_TOKEN, tokenInput.trim())
-                                .apply()
-                            showConfig = false
-                            refreshTick++
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(
+                            onClick = {
+                                val clip = clipboard.getText()?.text?.trim()?.replace("\n", "")?.replace("\r", "") ?: ""
+                                if (clip.isNotEmpty()) {
+                                    tokenInput = clip
+                                    prefs.edit()
+                                        .putString(KEY_REPO, repoInput.trim())
+                                        .putString(KEY_TOKEN, clip)
+                                        .apply()
+                                    showConfig = false
+                                    refreshTick++
+                                }
+                            }
+                        ) {
+                            Text("Colar da Memória e Conectar")
                         }
-                    ) {
-                        Text("Salvar e Conectar")
+                        TextButton(
+                            onClick = {
+                                prefs.edit()
+                                    .putString(KEY_REPO, repoInput.trim())
+                                    .putString(KEY_TOKEN, tokenInput.trim())
+                                    .apply()
+                                showConfig = false
+                                refreshTick++
+                            }
+                        ) {
+                            Text("Salvar")
+                        }
                     }
                 }
                 when (val current = state) {
