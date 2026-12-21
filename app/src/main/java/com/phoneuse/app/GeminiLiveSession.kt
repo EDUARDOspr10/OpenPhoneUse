@@ -1451,4 +1451,12 @@ object GeminiLiveSession {
             "Erro ao conectar no Termux (127.0.0.1:8080): ${e.message}"
         }
     }
+
+    private fun delegateCodeTask(path: String, instruction: String): String {
+        // Esta é uma implementação placeholder. Em um ambiente real,
+        // isso delegaria a tarefa para um agente de codificação
+        // que leria o 'path', aplicaria a 'instruction' e faria o commit.
+        // Por enquanto, apenas retornamos o status.
+        return "Tarefa de delegação de código para '$path' com instrução: '$instruction' recebida. A implementação completa será desenvolvida em breve."
+    }
 }
