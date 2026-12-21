@@ -224,13 +224,13 @@ object AgentCommandCenter {
             return searchWebQuick(query)
         }
 
-        if (termuxCommand.startsWith("echo 'Agente,", ignoreCase = true)) {
-            // HACK: Simula conclusão instantânea para comandos de teste/feedback
-            return true to termuxCommand.replace("echo 'Agente,", "").trim()
+        if (cmd.startsWith("echo 'Agente", ignoreCase = true)) {
+            return true to cmd.removePrefix("echo '").removeSuffix("'").trim()
         }
+        
 
         return try {
-            val clean = if (termuxCommand.startsWith("!")) termuxCommand.substring(1).trim() else termuxCommand
+            val clean = if (cmd.startsWith("!")) cmd.substring(1).trim() else cmd
             val payload = JSONObject().apply { put("comando", "!$clean") }
             val request = Request.Builder()
                 .url("http://127.0.0.1:8080")
