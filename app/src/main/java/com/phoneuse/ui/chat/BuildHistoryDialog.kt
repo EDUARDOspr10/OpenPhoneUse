@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.phoneuse.app.AppGraph
+import com.phoneuse.app.buildGithubAuthHeader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -292,7 +293,7 @@ private fun loadBuildHistory(
 
     val request = Request.Builder()
         .url("https://api.github.com/repos/$repo/actions/runs?per_page=$MAX_WORKFLOW_RUNS")
-        .header("Authorization", "Bearer $token")
+        .header("Authorization", buildGithubAuthHeader(token))
         .header("Accept", "application/vnd.github+json")
         .header("User-Agent", "OpenPhoneUse-Android")
         .get()
