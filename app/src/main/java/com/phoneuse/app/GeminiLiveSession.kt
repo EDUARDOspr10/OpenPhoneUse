@@ -1471,10 +1471,4 @@ object GeminiLiveSession {
         
         return "Lógica de delegateCodeTask complexa implementada (aguardando infraestrutura Kotlin para network/parsing/patch)."
     }
-        // Esta é uma implementação placeholder. Em um ambiente real,
-        // isso delegaria a tarefa para um agente de codificação
-        // que leria o 'path', aplicaria a 'instruction' e faria o commit.
-        // Por enquanto, apenas retornamos o status.
-        return "Tarefa de delegação de código para '$path' com instrução: '$instruction' recebida. A implementação completa será desenvolvida em breve."
-    }
 }
