@@ -1289,6 +1289,45 @@ object GeminiLiveSession {
             putConn.disconnect()
             if (code !in 200..299) return "Falha no commit de '$cleanPath' (HTTP $code): ${raw.take(250)}"
             "Commit realizado com sucesso em '$cleanPath' no repositório '$repo'! O GitHub Actions iniciou a compilação do novo APK."
+            
+            // Início do Vigia Automático (CI #167)
+            CoroutineScope(Dispatchers.IO).launch {
+                delay(60000L) // 1. Espera 60s
+                var attempts = 0
+                var status: String
+                var conclusion: String
+                var runId: String
+                val (repo, token) = getGithubConfig() ?: return@launch
+
+                while (attempts < 12) { // 2. Consulta a cada 20s (max 12 tentativas = 4min)
+                    delay(20000L)
+                    attempts++
+                    try {
+                        val apiHost = listOf("api", "github", "com").joinToString(".")
+                        val url = URL("https://$apiHost/repos/$repo/actions/runs?per_page=1")
+                        val conn = (url.openConnection() as HttpURLConnection).apply {
+                            setRequestProperty("Authorization", "Bearer $token")
+                            setRequestProperty("Accept", "application/vnd.github+json")
+                            setRequestProperty("User-Agent", "OpenPhoneUse-Android")
+                        }
+                        val raw = (if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.readText().orEmpty()
+                        conn.disconnect()
+                        val run = JSONObject(raw).optJSONArray("workflow_runs")?.optJSONObject(0)
+                        if (run != null) {
+                            status = run.optString("status")
+                            conclusion = run.optString("conclusion").ifBlank { "em andamento" }
+                            runId = run.optLong("id").toString()
+                            if (status == "completed") {
+                                // 3. Chama sendTextInCall quando concluído
+                                sendTextInCall("[SISTEMA] O build no GitHub Actions concluiu com resultado: $conclusion (run_id=$runId). Avise o usuário em voz alta agora!")
+                                break
+                            }
+                        }
+                    } catch (e: Exception) {
+                        break // Sai do loop em caso de erro de rede ou parsing
+                    }
+                }
+            }
         } catch (e: Exception) {
             "Erro ao atualizar arquivo no GitHub: ${e.message}"
         }
