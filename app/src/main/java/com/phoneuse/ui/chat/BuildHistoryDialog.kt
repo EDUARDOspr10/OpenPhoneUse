@@ -30,6 +30,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.border
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -81,7 +84,11 @@ fun BuildHistoryDialog(
     httpClient: OkHttpClient = AppGraph.http,
 ) {
     val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences(GITHUB_PREFS_NAME, Context.MODE_PRIVATE) }
     var refreshTick by remember { mutableIntStateOf(0) }
+    var showConfig by remember { mutableStateOf(false) }
+    var repoInput by remember { mutableStateOf(prefs.getString(KEY_REPO, "EDUARDOspr10/OpenPhoneUse") ?: "EDUARDOspr10/OpenPhoneUse") }
+    var tokenInput by remember { mutableStateOf(prefs.getString(KEY_TOKEN, "") ?: "") }
     var state by remember { mutableStateOf<BuildHistoryState>(BuildHistoryState.Loading) }
 
     LaunchedEffect(refreshTick) {
@@ -122,6 +129,44 @@ fun BuildHistoryDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (showConfig) {
+                    Text("Repositório (dono/repo):", fontSize = 12.sp, color = Color(0xFF94A3B8))
+                    BasicTextField(
+                        value = repoInput,
+                        onValueChange = { repoInput = it },
+                        singleLine = true,
+                        textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 13.sp),
+                        cursorBrush = SolidColor(Color.White),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, Color(0xFF475569), RoundedCornerShape(8.dp))
+                            .padding(10.dp)
+                    )
+                    Text("Token do GitHub (ghp_... ou github_pat_...):", fontSize = 12.sp, color = Color(0xFF94A3B8))
+                    BasicTextField(
+                        value = tokenInput,
+                        onValueChange = { tokenInput = it },
+                        singleLine = true,
+                        textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 13.sp),
+                        cursorBrush = SolidColor(Color.White),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, Color(0xFF475569), RoundedCornerShape(8.dp))
+                            .padding(10.dp)
+                    )
+                    TextButton(
+                        onClick = {
+                            prefs.edit()
+                                .putString(KEY_REPO, repoInput.trim())
+                                .putString(KEY_TOKEN, tokenInput.trim())
+                                .apply()
+                            showConfig = false
+                            refreshTick++
+                        }
+                    ) {
+                        Text("Salvar e Conectar")
+                    }
+                }
                 when (val current = state) {
                     is BuildHistoryState.Loading -> {
                         Row(
@@ -182,8 +227,13 @@ fun BuildHistoryDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Fechar")
+            Row {
+                TextButton(onClick = { showConfig = !showConfig }) {
+                    Text(if (showConfig) "Ocultar Config" else "Configurar")
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Fechar")
+                }
             }
         },
     )
