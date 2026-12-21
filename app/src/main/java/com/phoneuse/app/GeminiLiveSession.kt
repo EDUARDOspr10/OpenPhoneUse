@@ -519,6 +519,20 @@ object GeminiLiveSession {
                         })
                     })
                     put(JSONObject().apply {
+                        put("name", "github_create_repo")
+                        put("description", "Cria um novo repositório no GitHub.")
+                        put("parameters", JSONObject().apply {
+                            put("type", "OBJECT")
+                            put("properties", JSONObject().apply {
+                                put("name", JSONObject().apply { put("type", "STRING"); put("description", "Nome do repositório") })
+                                put("description", JSONObject().apply { put("type", "STRING"); put("description", "Descrição do repositório") })
+                                put("private_repo", JSONObject().apply { put("type", "BOOLEAN"); put("description", "Se o repositório é privado") })
+                            })
+                            put("required", JSONArray().apply { put("name"); put("description") })
+                        })
+                    })
+                    github_create_repo -> GithubProjectManager.createRepo(getGithubConfig()?.second.orEmpty(), args.optString("name"), args.optString("description"), args.optBoolean("private_repo", false))
+                    put(JSONObject().apply {
                         put("name", "github_list_files")
                         put("description", "Lista todos os arquivos presentes no repositório ou em um diretório específico do GitHub.")
                         put("parameters", JSONObject().apply {
