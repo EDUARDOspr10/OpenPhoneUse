@@ -1288,40 +1288,7 @@ object GeminiLiveSession {
             val raw = (if (code in 200..299) putConn.inputStream else putConn.errorStream)?.bufferedReader()?.readText().orEmpty()
             putConn.disconnect()
             if (code !in 200..299) return "Falha no commit de '$cleanPath' (HTTP $code): ${raw.take(250)}"
-            scope.launch(Dispatchers.IO) {
-                kotlinx.coroutines.delay(60000) // Espera 60s
-                var status = ""
-                var conclusion = ""
-                var runId = ""
-                while (status != "completed") {
-                    // Consulta o status (re-implementação simplificada baseada em githubCheckBuild para polling)
-                    val (repo, token) = getGithubConfig() ?: break
-                    val apiHost = listOf("api", "github", "com").joinToString(".")
-                    val url = URL("https://$apiHost/repos/$repo/actions/runs?per_page=1")
-                    val conn = (url.openConnection() as HttpURLConnection).apply {
-                        setRequestProperty("Authorization", "Bearer $token")
-                        setRequestProperty("Accept", "application/vnd.github+json")
-                        setRequestProperty("User-Agent", "OpenPhoneUse-Android")
-                        connectTimeout = 15000
-                        readTimeout = 20000
-                    }
-                    val raw = (if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.readText().orEmpty()
-                    conn.disconnect()
-                    val run = JSONObject(raw).optJSONArray("workflow_runs")?.optJSONObject(0)
-                    if (run != null) {
-                        status = run.optString("status")
-                        conclusion = run.optString("conclusion").ifBlank { "em andamento" }
-                        runId = run.optLong("id").toString()
-                    }
-                    if (status != "completed") {
-                        kotlinx.coroutines.delay(20000) // Checa a cada 20s
-                    }
-                }
-                // sendText("[SISTEMA] O build no GitHub Actions concluiu com resultado: $conclusion (run_id=$runId). Avise o usuário em voz alta agora!")
-                // Substituído por log provisório para evitar erro de compilação
-                println("[SISTEMA] VIGIA AUTOMATICO: Build concluído. Resultado: $conclusion (run_id=$runId)")
-            }
-            "Commit realizado com sucesso em '$cleanPath' no repositório '$repo'! O GitHub Actions iniciou a compilação do novo APK e o vigia automático está ativo (log de console provisório)."
+            "Commit realizado com sucesso em '$cleanPath' no repositório '$repo'! O GitHub Actions iniciou a compilação do novo APK."
         } catch (e: Exception) {
             "Erro ao atualizar arquivo no GitHub: ${e.message}"
         }
