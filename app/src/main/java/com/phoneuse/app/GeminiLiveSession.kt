@@ -1359,8 +1359,9 @@ object GeminiLiveSession {
 
             if (code !in 200..299) return "Falha ao ler Logs do Job $jobId (HTTP $code): ${raw.take(250)}"
             
-            val tail = raw.lines().takeLast(60).joinToString("\n").take(3500)
-            return "Logs do Run $runId (Job $jobId - últimas 60 linhas):\n---\n$tail\n---"
+            val filteredLines = raw.lines().filter { it.contains("e:") || it.contains("FAILURE:") }.takeLast(30)
+            val tail = (filteredLines.joinToString("\n") + "\n---\n" + raw.lines().takeLast(30).joinToString("\n")).take(3500)
+            return "Logs do Run $runId (Job $jobId - filtro 'e:'/'FAILURE:' + últimas 30 linhas):\n---\n$tail\n---"
             
 
         } catch (e: Exception) {
