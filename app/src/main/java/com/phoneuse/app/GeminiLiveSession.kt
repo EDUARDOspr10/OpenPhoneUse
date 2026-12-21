@@ -529,7 +529,6 @@ object GeminiLiveSession {
                             put("required", JSONArray().apply { put("path") })
                         })
                     })
-                    "github_create_repo" -> GithubProjectManager.createRepo(getGithubConfig()?.second.orEmpty(), args.optString("name"), args.optString("description"), args.optBoolean("private_repo", false))
                     put(JSONObject().apply {
                         put("name", "github_list_files")
                         put("description", "Lista todos os arquivos presentes no repositório ou em um diretório específico do GitHub.")
