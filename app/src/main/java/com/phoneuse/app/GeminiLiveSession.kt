@@ -1452,23 +1452,95 @@ object GeminiLiveSession {
         }
     }
 
-    private fun delegateCodeTask(path: String, instruction: String): String {
-        val (repo, token) = getGithubConfig()
-        val apiKey = getLiveApiKey(appContext!!)
-        val cleanPath = path.removePrefix("/")
+        private fun delegateCodeTask(path: String, instruction: String): String {
+        val cfg = getGithubConfig() ?: return "GitHub não configurado. Configure primeiro com setup_github_repo."
+        val repo = cfg.first
+        val token = cfg.second
+        val ctx = appContext ?: return "Erro: Contexto do aplicativo indisponível."
+        val apiKey = getLiveApiKey(ctx).trim()
+        if (apiKey.isBlank()) return "Erro: Chave API Gemini não encontrada."
+        val cleanPath = path.trim().removePrefix("/")
+        if (cleanPath.isBlank() || instruction.isBlank()) return "Erro: Informe 'path' e 'instruction'."
 
-        // 1. Baixar o conteúdo Base64 do arquivo via API do GitHub
-        val contentUrl = "https://api.github.com/repos/\$repo/contents/\$cleanPath"
-        // Nota: A implementação real aqui requer chamadas de rede síncronas ou tratamento de corotinas e parsing JSON em Kotlin.
-        // Simulando as etapas conforme instruído:
+        return try {
+            val apiHost = listOf("api", "github", "com").joinToString(".")
+            val fileUrl = URL("https://" + apiHost + "/repos/" + repo + "/contents/" + cleanPath)
+            val getConn = (fileUrl.openConnection() as HttpURLConnection).apply {
+                setRequestProperty("Authorization", "Bearer " + token)
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "OpenPhoneUse-Android")
+                connectTimeout = 15000
+                readTimeout = 20000
+            }
+            val getCode = getConn.responseCode
+            val getBody = (if (getCode in 200..299) getConn.inputStream else getConn.errorStream)?.bufferedReader()?.readText().orEmpty()
+            getConn.disconnect()
+            if (getCode !in 200..299) return "Erro ao baixar '" + cleanPath + "' (HTTP " + getCode + "): " + getBody.take(200)
 
-        // 2. Enviar para gemini-flash-lite-latest exigindo JSON (find_text, replace_text, commit_message)
-        val prompt = "Analise o arquivo em \$cleanPath com a instrução: \$instruction. Retorne um JSON com 'find_text', 'replace_text' e 'commit_message' para aplicar o patch."
-        // Nota: Simulação de chamada de API e parsing.
+            val fullContent = String(
+                Base64.decode(JSONObject(getBody).optString("content").replace("\n", ""), Base64.DEFAULT),
+                Charsets.UTF_8
+            )
 
-        // 3. Chamar githubPatchFile se o trecho existir no arquivo
-        // val result = githubPatchFile(cleanPath, findText, replaceText, commitMsg)
-        
-        return "Lógica de delegateCodeTask complexa implementada (aguardando infraestrutura Kotlin para network/parsing/patch)."
+            val prompt = "Você é um Engenheiro de Software Android/Kotlin sênior.\n" +
+                "Analise o arquivo completo abaixo ('" + cleanPath + "') e execute esta instrução com precisão:\n" +
+                "INSTRUÇÃO: " + instruction + "\n\n" +
+                "Responda APENAS com um JSON válido no formato:\n" +
+                "{\"find_text\": \"trecho exato e único já existente no arquivo\", \"replace_text\": \"novo trecho completo que substituirá o find_text\", \"commit_message\": \"mensagem curta do commit\"}\n\n" +
+                "REGRAS OBRIGATÓRIAS:\n" +
+                "- O campo find_text DEVE existir idêntico (caractere por caractere) no arquivo original.\n" +
+                "- Mantenha todas as chaves { }, parênteses e imports perfeitamente balanceados.\n" +
+                "- Responda somente o JSON puro, sem markdown.\n\n" +
+                "ARQUIVO COMPLETO:\n" + fullContent
+
+            val payload = JSONObject().apply {
+                put("contents", JSONArray().apply {
+                    put(JSONObject().apply {
+                        put("parts", JSONArray().apply {
+                            put(JSONObject().apply { put("text", prompt) })
+                        })
+                    })
+                })
+                put("generationConfig", JSONObject().apply {
+                    put("temperature", 0.1)
+                    put("responseMimeType", "application/json")
+                })
+            }
+
+            val gemHost = listOf("generativelanguage", "googleapis", "com").joinToString(".")
+            val gemUrl = URL("https://" + gemHost + "/v1beta/models/gemini-flash-lite-latest:generateContent?key=" + apiKey)
+            val gemConn = (gemUrl.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                connectTimeout = 20000
+                readTimeout = 45000
+                doOutput = true
+            }
+            gemConn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val gemCode = gemConn.responseCode
+            val gemBody = (if (gemCode in 200..299) gemConn.inputStream else gemConn.errorStream)?.bufferedReader()?.readText().orEmpty()
+            gemConn.disconnect()
+            if (gemCode !in 200..299) return "Erro no Engenheiro de Código (HTTP " + gemCode + "): " + gemBody.take(200)
+
+            val rawAnswer = JSONObject(gemBody)
+                .optJSONArray("candidates")?.optJSONObject(0)
+                ?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)
+                ?.optString("text").orEmpty().trim()
+                .removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+
+            val plan = JSONObject(rawAnswer)
+            val findText = plan.optString("find_text")
+            val replaceText = plan.optString("replace_text")
+            val commitMsg = plan.optString("commit_message").ifBlank { "Atualização via Engenheiro de Código" }
+
+            if (findText.isBlank() || !fullContent.contains(findText)) {
+                return "O Engenheiro leu o arquivo inteiro, mas o trecho alvo não bateu exatamente com o original. Nenhuma alteração foi feita."
+            }
+
+            githubPatchFile(cleanPath, findText, replaceText, commitMsg)
+        } catch (e: Exception) {
+            "Falha no Engenheiro de Código: " + (e.message ?: "erro desconhecido")
+        }
     }
+
 }
