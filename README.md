@@ -1,4 +1,4 @@
-# OpenPhoneUse - Atualizado via Giovanna
+# OpenPhoneUse - Build Monitorado
 
 <p align="center">
   <picture>
