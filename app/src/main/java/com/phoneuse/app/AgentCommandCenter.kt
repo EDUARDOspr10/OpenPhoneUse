@@ -255,7 +255,7 @@ object AgentCommandCenter {
     private fun searchWebQuick(query: String): Pair<Boolean, String> {
         return try {
             val encoded = URLEncoder.encode(query, "UTF-8")
-            val url = "https://" + "https://duckduckgo.com"
+            val url = "https://duckduckgo.com"
             val req = Request.Builder()
                 .url(url)
                 .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
