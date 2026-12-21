@@ -1288,7 +1288,6 @@ object GeminiLiveSession {
             val raw = (if (code in 200..299) putConn.inputStream else putConn.errorStream)?.bufferedReader()?.readText().orEmpty()
             putConn.disconnect()
             if (code !in 200..299) return "Falha no commit de '$cleanPath' (HTTP $code): ${raw.take(250)}"
-            "Commit realizado com sucesso em '$cleanPath' no repositório '$repo'! O GitHub Actions iniciou a compilação do novo APK."
             
             // Início do Vigia Automático (CI #167)
             CoroutineScope(Dispatchers.IO).launch {
@@ -1328,6 +1327,8 @@ object GeminiLiveSession {
                     }
                 }
             }
+                        "Commit realizado com sucesso em '$cleanPath' no repositório '$repo'! O GitHub Actions iniciou a compilação do novo APK e o vigia automático avisará assim que terminar."
+            
         } catch (e: Exception) {
             "Erro ao atualizar arquivo no GitHub: ${e.message}"
         }
