@@ -756,6 +756,8 @@ object GeminiLiveSession {
                                 )
                                 "github_check_build" -> githubCheckBuild()
                                 "github_read_build_logs" -> githubReadBuildLogs(args.optString("run_id"))
+"github_list_files" -> githubListFiles(args.optString("path"))
+"github_create_repo" -> GithubProjectManager.createRepo(getGithubConfig()?.second.orEmpty(), args.optString("name"), args.optString("description"), args.optBoolean("private_repo", false))
 
                                 "delegate_code_task" -> delegateCodeTask(args.optString("path"), args.optString("instruction"))
 
