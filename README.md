@@ -1,4 +1,4 @@
-# OpenPhoneUse - Build Monitorado
+# OpenPhoneUse - Vigia Ativo
 
 <p align="center">
   <picture>
