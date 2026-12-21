@@ -519,44 +519,6 @@ object GeminiLiveSession {
                         })
                     })
                     put(JSONObject().apply {
-                        put("name", "github_create_repo")
-                        put("description", "Cria um novo repositório no GitHub.")
-                        put("parameters", JSONObject().apply {
-                            put("type", "OBJECT")
-                            put("properties", JSONObject().apply {
-                                put("name", JSONObject().apply { put("type", "STRING"); put("description", "Nome do repositório") })
-                                put("description", JSONObject().apply { put("type", "STRING"); put("description", "Descrição do repositório") })
-                                put("private_repo", JSONObject().apply { put("type", "BOOLEAN"); put("description", "Se o repositório é privado") })
-                            })
-                            put("required", JSONArray().apply { put("name"); put("description") })
-                        })
-                    })
-                    // github_create_repo removido para correção de sintaxe
-                    put(JSONObject().apply {
-                        put("name", "github_list_files")
-                        put("description", "Lista todos os arquivos presentes no repositório ou em um diretório específico do GitHub.")
-                        put("parameters", JSONObject().apply {
-                            put("type", "OBJECT")
-                            put("properties", JSONObject().apply {
-                                put("path", JSONObject().apply { put("type", "STRING"); put("description", "Caminho do diretório no repositório (vazio para a raiz)") })
-                            })
-                            put("required", JSONArray().apply { put("path") })
-                        })
-                    })
-                    put(JSONObject().apply {
-                        put("name", "github_create_repo")
-                        put("description", "Cria um novo repositório no GitHub.")
-                        put("parameters", JSONObject().apply {
-                            put("type", "OBJECT")
-                            put("properties", JSONObject().apply {
-                                put("name", JSONObject().apply { put("type", "STRING"); put("description", "Nome do repositório") })
-                                put("description", JSONObject().apply { put("type", "STRING"); put("description", "Descrição do repositório") })
-                                put("private_repo", JSONObject().apply { put("type", "BOOLEAN"); put("description", "Se o repositório é privado") })
-                            })
-                            put("required", JSONArray().apply { put("name"); put("description") })
-                        })
-                    })
-                    put(JSONObject().apply {
                         put("name", "github_list_files")
                         put("description", "Lista todos os arquivos presentes no repositório ou em um diretório específico do GitHub.")
                         put("parameters", JSONObject().apply {
@@ -756,9 +718,25 @@ object GeminiLiveSession {
                                 )
                                 "github_check_build" -> githubCheckBuild()
                                 "github_read_build_logs" -> githubReadBuildLogs(args.optString("run_id"))
-"github_list_files" -> githubListFiles(args.optString("path"))
-"github_create_repo" -> GithubProjectManager.createRepo(getGithubConfig()?.second.orEmpty(), args.optString("name"), args.optString("description"), args.optBoolean("private_repo", false))
-
+                                "github_list_files" -> githubListFiles(args.optString("path"))
+                                "github_create_repo" -> {
+                                    val token = getGithubConfig()?.second.orEmpty()
+                                    if (token.isBlank()) {
+                                        "GitHub não configurado. Configure primeiro com setup_github_repo."
+                                    } else {
+                                        try {
+                                            val fullName = GithubProjectManager().createRepo(
+                                                token = token,
+                                                name = args.optString("name"),
+                                                description = args.optString("description"),
+                                                isPrivate = args.optBoolean("private_repo", false)
+                                            )
+                                            "Repositório '$fullName' criado com sucesso no GitHub!"
+                                        } catch (e: Exception) {
+                                            "Erro ao criar repositório no GitHub: ${e.message}"
+                                        }
+                                    }
+                                }
                                 "delegate_code_task" -> delegateCodeTask(args.optString("path"), args.optString("instruction"))
 
                                 "github_search_and_download" -> searchAndDownloadGithub(
@@ -1616,17 +1594,32 @@ object GeminiLiveSession {
 
             val gemHost = listOf("generativelanguage", "googleapis", "com").joinToString(".")
             val gemUrl = URL("https://" + gemHost + "/v1beta/models/gemini-flash-lite-latest:generateContent?key=" + apiKey)
-            val gemConn = (gemUrl.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                connectTimeout = 20000
-                readTimeout = 45000
-                doOutput = true
+            val payloadBytes = payload.toString().toByteArray(Charsets.UTF_8)
+            val maxAttempts = 3
+            var gemCode = 0
+            var gemBody = ""
+            for (attempt in 1..maxAttempts) {
+                val gemConn = (gemUrl.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    connectTimeout = 20000
+                    readTimeout = 45000
+                    doOutput = true
+                }
+                try {
+                    gemConn.outputStream.use { it.write(payloadBytes) }
+                    gemCode = gemConn.responseCode
+                    gemBody = (if (gemCode in 200..299) gemConn.inputStream else gemConn.errorStream)?.bufferedReader()?.readText().orEmpty()
+                } finally {
+                    gemConn.disconnect()
+                }
+                if ((gemCode == 429 || gemCode == 503) && attempt < maxAttempts) {
+                    AppDebugLog.log("CODE_TASK_RETRY", "HTTP $gemCode na tentativa $attempt/$maxAttempts; aguardando 3s...")
+                    Thread.sleep(3000L)
+                    continue
+                }
+                break
             }
-            gemConn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-            val gemCode = gemConn.responseCode
-            val gemBody = (if (gemCode in 200..299) gemConn.inputStream else gemConn.errorStream)?.bufferedReader()?.readText().orEmpty()
-            gemConn.disconnect()
             if (gemCode !in 200..299) return "Erro no Engenheiro de Código (HTTP " + gemCode + "): " + gemBody.take(200)
 
             val rawAnswer = JSONObject(gemBody)

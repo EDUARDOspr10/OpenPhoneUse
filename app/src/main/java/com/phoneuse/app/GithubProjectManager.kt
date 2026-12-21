@@ -26,7 +26,7 @@ class GithubProjectManager {
 
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("Unexpected code $response")
-            val responseBody = response.body?.string()
+            val responseBody = response.body?.string() ?: throw IOException("Empty response body from GitHub")
             val jsonResponse = JSONObject(responseBody)
             return jsonResponse.getString("full_name")
         }
