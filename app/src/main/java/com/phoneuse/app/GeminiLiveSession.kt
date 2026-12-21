@@ -1475,7 +1475,48 @@ object GeminiLiveSession {
         }
     }
 
-        private fun delegateCodeTask(path: String, instruction: String): String {
+        private fun githubListFiles(path: String): String {
+        val cfg = getGithubConfig() ?: return "GitHub não configurado. Configure primeiro com setup_github_repo."
+        val repo = cfg.first
+        val token = cfg.second
+        return try {
+            val cleanPath = path.trim().removePrefix("/")
+            val apiHost = listOf("api", "github", "com").joinToString(".")
+            val url = URL("https://$apiHost/repos/$repo/contents/$cleanPath")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "OpenPhoneUse-Android")
+                connectTimeout = 15000
+                readTimeout = 20000
+            }
+            val code = conn.responseCode
+            val raw = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.readText().orEmpty()
+            conn.disconnect()
+            if (code !in 200..299) return "Erro ao listar '$cleanPath' (HTTP $code): ${raw.take(200)}"
+            val jsonArray = if (raw.trim().startsWith("[")) {
+                JSONArray(raw)
+            } else {
+                val obj = JSONObject(raw)
+                val arr = JSONArray()
+                arr.put(obj)
+                arr
+            }
+            buildString {
+                append("Arquivos em '$cleanPath':\n")
+                for (i in 0 until jsonArray.length()) {
+                    val item = jsonArray.getJSONObject(i)
+                    val name = item.optString("name")
+                    val type = item.optString("type")
+                    append("- $name ($type)\n")
+                }
+            }.trim()
+        } catch (e: Exception) {
+            "Erro ao listar arquivos do GitHub: ${e.message}"
+        }
+    }
+
+    private fun delegateCodeTask(path: String, instruction: String): String {
         val cfg = getGithubConfig() ?: return "GitHub não configurado. Configure primeiro com setup_github_repo."
         val repo = cfg.first
         val token = cfg.second
