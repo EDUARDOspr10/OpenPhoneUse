@@ -727,6 +727,19 @@ fun ChatScreen(
                  modifier = Modifier.padding(horizontal = 12.dp)
              )
          }
+         var showBuildsDialog by remember { mutableStateOf(false) }
+         FloatingActionButton(
+             onClick = { showBuildsDialog = true },
+             modifier = Modifier.padding(start = 8.dp)
+         ) {
+             Text(
+                 text = "Builds",
+                 modifier = Modifier.padding(horizontal = 12.dp)
+             )
+         }
+         if (showBuildsDialog) {
+             BuildHistoryDialog(onDismiss = { showBuildsDialog = false })
+         }
 
          if (show3dFilesDialog) {
              val downloadsDir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
