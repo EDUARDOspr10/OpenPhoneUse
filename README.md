@@ -1,5 +1,7 @@
 # OpenPhoneUse - Vigia Ativo
 
+![Mantido por Giovanna Live AI + Antigravity CLI](https://img.shields.io/badge/Mantido%20por-Giovanna%20Live%20AI%20%2B%20Antigravity%20CLI-6C63FF?style=for-the-badge)
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/brand/icon-512.png">
