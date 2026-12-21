@@ -517,6 +517,18 @@ object GeminiLiveSession {
                         })
                     })
                     put(JSONObject().apply {
+                        put("name", "github_list_files")
+                        put("description", "Lista todos os arquivos presentes no repositório ou em um diretório específico do GitHub.")
+                        put("parameters", JSONObject().apply {
+                            put("type", "OBJECT")
+                            put("properties", JSONObject().apply {
+                                put("path", JSONObject().apply { put("type", "STRING"); put("description", "Caminho do diretório no repositório (vazio para a raiz)") })
+                            })
+                            put("required", JSONArray().apply { put("path") })
+                        })
+                    })
+                    githubListFiles(args.optString("path"))
+                    put(JSONObject().apply {
                         put("name", "delegate_code_task")
                         put("description", "Delega uma tarefa de codificação complexa ou execução de script para um agente secundário, que pode criar, analisar e executar código em um ambiente seguro.")
                         put("parameters", JSONObject().apply {
