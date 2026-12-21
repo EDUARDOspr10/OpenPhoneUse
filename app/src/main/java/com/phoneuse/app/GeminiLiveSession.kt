@@ -1515,10 +1515,7 @@ object GeminiLiveSession {
         }
     }
 
-    private fun delegateCodeTask(path: String, instruction: String): String {
-        CoroutineScope(Dispatchers.IO).launch {
-            val res = try {
-
+    private fun executeCodeTaskSync(path: String, instruction: String): String {
         val cfg = getGithubConfig() ?: return "GitHub não configurado. Configure primeiro com setup_github_repo."
         val repo = cfg.first
         val token = cfg.second
