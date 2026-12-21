@@ -527,7 +527,6 @@ object GeminiLiveSession {
                             put("required", JSONArray().apply { put("path") })
                         })
                     })
-                    githubListFiles(args.optString("path"))
                     put(JSONObject().apply {
                         put("name", "delegate_code_task")
                         put("description", "Delega uma tarefa de codificação complexa ou execução de script para um agente secundário, que pode criar, analisar e executar código em um ambiente seguro.")
