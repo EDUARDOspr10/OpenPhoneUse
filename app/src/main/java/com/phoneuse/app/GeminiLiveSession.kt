@@ -697,7 +697,6 @@ object GeminiLiveSession {
 
                                 "delegate_code_task" -> delegateCodeTask(args.optString("path"), args.optString("instruction"))
 
-                            
                                 "github_search_and_download" -> searchAndDownloadGithub(
                                     args.optString("query"),
                                     args.optString("extension"),
