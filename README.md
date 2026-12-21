@@ -293,4 +293,6 @@ If you use OpenPhoneUse in research or a product, please cite it ([CITATION.cff]
   year   = {2026},
   license = {MIT}
 }
+
+O Engenheiro de Código e o Vigia Automático estão ativos.
 ```
