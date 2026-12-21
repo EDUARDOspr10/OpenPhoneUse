@@ -692,9 +692,11 @@ object GeminiLiveSession {
                             AppDebugLog.log("LIVE_TOOL", "Ferramenta: $name args=${args.toString().take(120)}")
                                         val resultText = when (name) {
                                 "spawn_agent" -> runInCommandCenter(
-                                    args.optString("nome", "Agente IA"),
-                                    args.optString("tarefa")
-                                )
+                    args.optString("nome", "Agente IA"),
+                    args.optString("tarefa"),
+                    args.optInt("intervalo_segundos", 0),
+                    args.optString("comando", "")
+                )
                                              "setup_github_repo" -> saveGithubConfig(
                                     args.optString("repo"),
                                     args.optString("token")
@@ -1064,11 +1066,11 @@ object GeminiLiveSession {
         disableFullDuplexBluetooth()
     }
 
-    private fun runInCommandCenter(agentName: String, task: String): String {
+    private fun runInCommandCenter(agentName: String, task: String, intervalSec: Int = 0, cmd: String = ""): String {
         runCatching { AgentCommandCenter.openPanel() }
-        val safeName = agentName.replace("'", "")
-        val agentId = AgentCommandCenter.spawnAgent(agentName, task, "echo 'Agente $safeName concluido'")
-        return "Agente '$agentName' ($agentId) ativado na Central! Como você (Giovanna) já está conectada ao vivo, responda diretamente ao Eduardo com o resultado completo da tarefa '$task' sem mencionar erro de quota."
+        val finalCmd = cmd.trim().ifBlank { "ai: $task" }
+        val agentId = AgentCommandCenter.spawnAgent(agentName, task, finalCmd, intervalSec, autoOpenPanel = true)
+        return "Agente '$agentName' ($agentId) ativado e visivel na Central (AI Command Center) executando: '$task'. O painel ja abriu na tela do Eduardo com o progresso e resultado ao vivo!"
     }
 
 

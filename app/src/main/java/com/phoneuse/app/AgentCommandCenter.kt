@@ -142,8 +142,6 @@ object AgentCommandCenter {
                         appCtx?.let { ctx ->
                             GiovannaSpeaker.speak(ctx, "Eduardo, o agente $cleanName concluiu a missão!")
                         }
-                        delay(2500L)
-                        removeAgentInternal(id)
                         break
                     }
                 } else {
