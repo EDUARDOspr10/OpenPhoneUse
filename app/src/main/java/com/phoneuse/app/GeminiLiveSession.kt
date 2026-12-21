@@ -1317,9 +1317,11 @@ object GeminiLiveSession {
                         kotlinx.coroutines.delay(20000) // Checa a cada 20s
                     }
                 }
-                sendText("[SISTEMA] O build no GitHub Actions concluiu com resultado: $conclusion (run_id=$runId). Avise o usuário em voz alta agora!")
+                // sendText("[SISTEMA] O build no GitHub Actions concluiu com resultado: $conclusion (run_id=$runId). Avise o usuário em voz alta agora!")
+                // Substituído por log provisório para evitar erro de compilação
+                println("[SISTEMA] VIGIA AUTOMATICO: Build concluído. Resultado: $conclusion (run_id=$runId)")
             }
-            "Commit realizado com sucesso em '$cleanPath' no repositório '$repo'! O GitHub Actions iniciou a compilação do novo APK e o vigia automático está ativo."
+            "Commit realizado com sucesso em '$cleanPath' no repositório '$repo'! O GitHub Actions iniciou a compilação do novo APK e o vigia automático está ativo (log de console provisório)."
         } catch (e: Exception) {
             "Erro ao atualizar arquivo no GitHub: ${e.message}"
         }
