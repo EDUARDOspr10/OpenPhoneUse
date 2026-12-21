@@ -243,7 +243,7 @@ object AgentCommandCenter {
                 true to parsed.trim()
             }
         } catch (e: Exception) {
-            false to "Termux offline (127.0.0.1:8080)"
+            false to "Falha de conexão com Termux. Verifique se 'ponte.py' está rodando em 127.0.0.1:8080."
         }
     }
 
