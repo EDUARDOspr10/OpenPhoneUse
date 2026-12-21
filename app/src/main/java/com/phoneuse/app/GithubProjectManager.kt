@@ -7,6 +7,20 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.IOException
 
+internal fun buildGithubAuthHeader(token: String): String {
+    val cleanToken = token.trim()
+    return when {
+        cleanToken.startsWith("Bearer ", ignoreCase = true) ||
+            cleanToken.startsWith("token ", ignoreCase = true) -> cleanToken
+        cleanToken.startsWith("github_pat_") ||
+            cleanToken.startsWith("gho_") ||
+            cleanToken.startsWith("ghu_") ||
+            cleanToken.startsWith("ghs_") ||
+            cleanToken.startsWith("ghr_") -> "Bearer $cleanToken"
+        else -> "token $cleanToken"
+    }
+}
+
 class GithubProjectManager {
 
     fun createRepo(token: String, name: String, description: String, isPrivate: Boolean): String {
@@ -20,7 +34,9 @@ class GithubProjectManager {
         val body = json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
         val request = Request.Builder()
             .url("https://api.github.com/user/repos")
-            .header("Authorization", "token $token")
+            .header("Authorization", buildGithubAuthHeader(token))
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "OpenPhoneUse-Android")
             .post(body)
             .build()
 

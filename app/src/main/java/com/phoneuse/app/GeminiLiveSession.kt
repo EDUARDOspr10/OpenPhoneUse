@@ -1247,7 +1247,7 @@ object GeminiLiveSession {
             val apiHost = listOf("api", "github", "com").joinToString(".")
             val url = URL("https://$apiHost/repos/$repo/contents/$cleanPath")
             val conn = (url.openConnection() as HttpURLConnection).apply {
-                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Authorization", buildGithubAuthHeader(token))
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("User-Agent", "OpenPhoneUse-Android")
                 connectTimeout = 15000
@@ -1278,7 +1278,7 @@ object GeminiLiveSession {
             val apiHost = listOf("api", "github", "com").joinToString(".")
             val url = URL("https://$apiHost/repos/$repo/contents/$cleanPath")
             val getConn = (url.openConnection() as HttpURLConnection).apply {
-                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Authorization", buildGithubAuthHeader(token))
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("User-Agent", "OpenPhoneUse-Android")
                 connectTimeout = 15000
@@ -1309,7 +1309,7 @@ object GeminiLiveSession {
             val apiHost = listOf("api", "github", "com").joinToString(".")
             val url = URL("https://$apiHost/repos/$repo/contents/$cleanPath")
             val getConn = (url.openConnection() as HttpURLConnection).apply {
-                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Authorization", buildGithubAuthHeader(token))
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("User-Agent", "OpenPhoneUse-Android")
                 connectTimeout = 15000
@@ -1331,7 +1331,7 @@ object GeminiLiveSession {
             val putConn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "PUT"
                 doOutput = true
-                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Authorization", buildGithubAuthHeader(token))
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("User-Agent", "OpenPhoneUse-Android")
@@ -1360,7 +1360,7 @@ object GeminiLiveSession {
                         val apiHost = listOf("api", "github", "com").joinToString(".")
                         val url = URL("https://$apiHost/repos/$repo/actions/runs?per_page=1")
                         val conn = (url.openConnection() as HttpURLConnection).apply {
-                            setRequestProperty("Authorization", "Bearer $token")
+                            setRequestProperty("Authorization", buildGithubAuthHeader(token))
                             setRequestProperty("Accept", "application/vnd.github+json")
                             setRequestProperty("User-Agent", "OpenPhoneUse-Android")
                         }
@@ -1395,7 +1395,7 @@ object GeminiLiveSession {
             val apiHost = listOf("api", "github", "com").joinToString(".")
             val url = URL("https://$apiHost/repos/$repo/actions/runs?per_page=1")
             val conn = (url.openConnection() as HttpURLConnection).apply {
-                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Authorization", buildGithubAuthHeader(token))
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("User-Agent", "OpenPhoneUse-Android")
                 connectTimeout = 15000
@@ -1424,7 +1424,7 @@ object GeminiLiveSession {
             // 1. Buscar Job ID
             var url = URL("https://$apiHost/repos/$repo/actions/runs/$runId/jobs")
             var conn = (url.openConnection() as HttpURLConnection).apply {
-                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Authorization", buildGithubAuthHeader(token))
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("User-Agent", "OpenPhoneUse-Android")
                 connectTimeout = 15000
@@ -1442,7 +1442,7 @@ object GeminiLiveSession {
             // 2. Buscar Logs do Job (texto puro)
             url = URL("https://$apiHost/repos/$repo/actions/jobs/$jobId/logs")
             conn = (url.openConnection() as HttpURLConnection).apply {
-                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Authorization", buildGithubAuthHeader(token))
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("User-Agent", "OpenPhoneUse-Android")
                 connectTimeout = 15000
@@ -1503,7 +1503,7 @@ object GeminiLiveSession {
             val apiHost = listOf("api", "github", "com").joinToString(".")
             val url = URL("https://$apiHost/repos/$repo/contents/$cleanPath")
             val conn = (url.openConnection() as HttpURLConnection).apply {
-                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Authorization", buildGithubAuthHeader(token))
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("User-Agent", "OpenPhoneUse-Android")
                 connectTimeout = 15000
@@ -1551,7 +1551,7 @@ object GeminiLiveSession {
             val apiHost = listOf("api", "github", "com").joinToString(".")
             val fileUrl = URL("https://" + apiHost + "/repos/" + repo + "/contents/" + cleanPath)
             val getConn = (fileUrl.openConnection() as HttpURLConnection).apply {
-                setRequestProperty("Authorization", "Bearer " + token)
+                setRequestProperty("Authorization", buildGithubAuthHeader(token))
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("User-Agent", "OpenPhoneUse-Android")
                 connectTimeout = 15000
