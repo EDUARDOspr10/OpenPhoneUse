@@ -506,6 +506,18 @@ object GeminiLiveSession {
                         })
                     })
                     put(JSONObject().apply {
+                        put("name", "delegate_code_task")
+                        put("description", "Delega uma tarefa de codificação complexa ou execução de script para um agente secundário, que pode criar, analisar e executar código em um ambiente seguro.")
+                        put("parameters", JSONObject().apply {
+                            put("type", "OBJECT")
+                            put("properties", JSONObject().apply {
+                                put("path", JSONObject().apply { put("type", "STRING"); put("description", "Caminho do arquivo ou projeto para análise ou modificação (ex: ~/meu_projeto/)") })
+                                put("instruction", JSONObject().apply { put("type", "STRING"); put("description", "Instrução detalhada para o agente (ex: Criar script Python para analisar dados e salvar em CSV)") })
+                            })
+                            put("required", JSONArray().apply { put("path"); put("instruction") })
+                        })
+                    })
+                    put(JSONObject().apply {
                         put("name", "web_fetch")
                         put("description", "Pesquisa na internet ou lê o conteúdo de qualquer URL/API diretamente em segundo plano.")
                         put("parameters", JSONObject().apply {
