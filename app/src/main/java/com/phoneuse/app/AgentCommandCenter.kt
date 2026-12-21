@@ -252,8 +252,8 @@ object AgentCommandCenter {
         }
     }
 
-    private fun searchWebQuick(query: String): Pair<Boolean, String> {
-        return try {
+    private fun searchWebQuick(query: String): Pair<Boolean, String> =
+        try {
             val encoded = URLEncoder.encode(query, "UTF-8")
             val url = "https://duckduckgo.com"
             val req = Request.Builder()
