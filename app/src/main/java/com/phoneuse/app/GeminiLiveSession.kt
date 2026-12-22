@@ -1068,7 +1068,6 @@ object GeminiLiveSession {
     }
 
     private fun runInCommandCenter(agentName: String, task: String, intervalSec: Int = 0, cmd: String = ""): String {
-        runCatching { AgentCommandCenter.init(context) }
         runCatching { AgentCommandCenter.openPanel() }
         val finalCmd = cmd.trim().ifBlank { "ai: $task" }
         val agentId = AgentCommandCenter.spawnAgent(agentName, task, finalCmd, intervalSec, autoOpenPanel = true)
