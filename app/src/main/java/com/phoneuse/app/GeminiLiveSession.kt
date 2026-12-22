@@ -1033,24 +1033,44 @@ object GeminiLiveSession {
             val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
             am.mode = AudioManager.MODE_IN_COMMUNICATION
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val btDevice = am.availableCommunicationDevices.firstOrNull {
+                val headsetDevice = am.availableCommunicationDevices.firstOrNull {
                     it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
                 } ?: am.availableCommunicationDevices.firstOrNull {
                     it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET
                 }
-                if (btDevice != null) {
-                    am.setCommunicationDevice(btDevice)
-                    activeCommDevice = btDevice
+                if (headsetDevice != null) {
+                    am.setCommunicationDevice(headsetDevice)
+                    activeCommDevice = headsetDevice
                     btScoActive = true
+                } else {
+                    val speakerDevice = am.availableCommunicationDevices.firstOrNull {
+                        it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                    }
+                    if (speakerDevice != null) {
+                        am.setCommunicationDevice(speakerDevice)
+                        activeCommDevice = speakerDevice
+                    } else {
+                        am.clearCommunicationDevice()
+                        activeCommDevice = null
+                    }
+                    btScoActive = false
                 }
             } else {
                 @Suppress("DEPRECATION")
-                if (am.isBluetoothScoAvailableOffCall) {
+                val hasWiredOrBt = am.isWiredHeadsetOn || am.isBluetoothScoOn
+                if (!hasWiredOrBt) {
                     @Suppress("DEPRECATION")
-                    am.startBluetoothSco()
+                    am.isSpeakerphoneOn = true
+                    btScoActive = false
+                } else {
                     @Suppress("DEPRECATION")
-                    am.isBluetoothScoOn = true
-                    btScoActive = true
+                    if (am.isBluetoothScoAvailableOffCall) {
+                        @Suppress("DEPRECATION")
+                        am.startBluetoothSco()
+                        @Suppress("DEPRECATION")
+                        am.isBluetoothScoOn = true
+                        btScoActive = true
+                    }
                 }
             }
         } catch (_: Exception) {}
