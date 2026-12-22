@@ -212,7 +212,7 @@ object AgentCommandCenter {
 
         if (cmd.startsWith("ai:", ignoreCase = true)) {
             val promptAi = cmd.substring(3).trim()
-            val apiKey = appCtx?.let { GeminiLiveSession.getLiveApiKey(it) }.orEmpty()
+            val apiKey = GeminiLiveSession.lastActiveKey.ifBlank { appCtx?.let { GeminiLiveSession.getLiveApiKey(it) }.orEmpty() }
             if (apiKey.isBlank()) {
                 return false to "Chave da API Gemini não configurada"
             }

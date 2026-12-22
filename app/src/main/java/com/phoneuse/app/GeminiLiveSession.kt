@@ -237,10 +237,11 @@ object GeminiLiveSession {
             .edit().putString("gemini_key", key.trim()).apply()
     }
 
+    var lastActiveKey: String = ""
     fun getLiveApiKey(context: Context): String {
         val saved = context.applicationContext.getSharedPreferences("live_voice_prefs", Context.MODE_PRIVATE)
             .getString("gemini_key", "").orEmpty().trim()
-        if (saved.length > 10) return saved
+        if (saved.length > 10) return saved.also { lastActiveKey = it }
 
         val prefsDir = File(context.applicationInfo.dataDir, "shared_prefs")
         val fileNames = prefsDir.listFiles()?.map { it.nameWithoutExtension }.orEmpty()
