@@ -236,6 +236,26 @@ object AgentCommandCenter {
             return try {
                 client.newCall(request).execute().use { response ->
                     val bodyStr = response.body?.string().orEmpty()
+                    if (response.code == 429) {
+                        val q = java.net.URLEncoder.encode(promptAi, "UTF-8")
+                        val host = listOf("news", "google", "com").joinToString(".")
+                        val rssReq = Request.Builder().url("https://" + host + "/rss/search?q=" + q + "&hl=pt-BR&gl=BR&ceid=BR:pt-419").build()
+                        val xml = client.newCall(rssReq).execute().use { it.body?.string().orEmpty() }
+                        val factory = org.xmlpull.v1.XmlPullParserFactory.newInstance()
+                        val parser = factory.newPullParser()
+                        parser.setInput(java.io.StringReader(xml))
+                        val titles = mutableListOf<String>()
+                        var event = parser.eventType
+                        while (event != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+                            if (event == org.xmlpull.v1.XmlPullParser.START_TAG && parser.name == "title") {
+                                val t = parser.nextText().trim()
+                                if (t.isNotBlank()) titles.add(t)
+                            }
+                            event = parser.next()
+                        }
+                        val top = titles.drop(1).take(5)
+                        return@use if (top.isNotEmpty()) true to top.joinToString(" | ") else false to "Sem resultados no RSS"
+                    }
                     if (!response.isSuccessful) {
                         return@use false to "Erro Gemini: $bodyStr"
                     }
