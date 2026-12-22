@@ -254,9 +254,7 @@ object AgentCommandCenter {
                             }
                         }
                         if (summaries.isNotEmpty()) {
-                            return@use true to summaries.joinToString("
-
-")
+                            return@use true to summaries.joinToString(Character.toString(10.toChar()) + Character.toString(10.toChar()))
                         }
                         return@use searchWebQuick(promptAi)
                     }
