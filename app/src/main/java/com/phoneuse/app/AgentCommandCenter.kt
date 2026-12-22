@@ -26,7 +26,6 @@ object AgentCommandCenter {
         ANALYZING("Analisando"),
         WAITING("Aguardando"),
         COMPLETED("Concluído"),
-        COMPLETED("Concluído"),
         ERROR("Com erro")
     }
 

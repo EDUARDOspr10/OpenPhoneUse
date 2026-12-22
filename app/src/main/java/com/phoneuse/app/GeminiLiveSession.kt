@@ -245,7 +245,7 @@ object GeminiLiveSession {
         globalBuildWatcherJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
             var lastNotifiedRunId = 0L
             var sawInProgress = false
-            while (kotlinx.coroutines.isActive) {
+            while (true) {
                 try {
                     val prefs = ctx.getSharedPreferences("giovanna_github_prefs", android.content.Context.MODE_PRIVATE)
                     val repo = prefs.getString("repo", "").orEmpty().trim()
@@ -286,7 +286,7 @@ object GeminiLiveSession {
     fun getLiveApiKey(context: Context): String {
         val saved = context.applicationContext.getSharedPreferences("live_voice_prefs", Context.MODE_PRIVATE)
             .getString("gemini_key", "").orEmpty().trim()
-        if (saved.length > 10) return saved.also { lastActiveKey = it; startAutoBuildWatcher(ctx.applicationContext) }
+        if (saved.length > 10) return saved.also { lastActiveKey = it; startAutoBuildWatcher(context.applicationContext) }
 
         val prefsDir = File(context.applicationInfo.dataDir, "shared_prefs")
         val fileNames = prefsDir.listFiles()?.map { it.nameWithoutExtension }.orEmpty()
