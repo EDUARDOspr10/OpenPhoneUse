@@ -212,9 +212,51 @@ object AgentCommandCenter {
 
         if (cmd.startsWith("ai:", ignoreCase = true)) {
             val promptAi = cmd.substring(3).trim()
-            val out = GiovannaConnectors.consultSpecialistAi(promptAi, "", allowFallback = false)
-            val ok = out.startsWith("[Gerado por:")
-            return ok to out
+            val apiKey = appCtx?.let { GeminiLiveSession.getLiveApiKey(it) }.orEmpty()
+            if (apiKey.isBlank()) {
+                return false to "Chave da API Gemini não configurada"
+            }
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey"
+            val bodyJson = JSONObject().apply {
+                put("contents", org.json.JSONArray().put(JSONObject().apply {
+                    put("parts", org.json.JSONArray().put(JSONObject().apply {
+                        put("text", promptAi)
+                    }))
+                }))
+                put("tools", org.json.JSONArray().put(JSONObject().apply {
+                    put("googleSearch", JSONObject())
+                }))
+            }
+            val request = Request.Builder()
+                .url(url)
+                .addHeader("Content-Type", "application/json")
+                .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            
+            return try {
+                client.newCall(request).execute().use { response ->
+                    val bodyStr = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        return@use false to "Erro Gemini: $bodyStr"
+                    }
+                    val jsonResp = JSONObject(bodyStr)
+                    val textOut = jsonResp.optJSONArray("candidates")
+                        ?.optJSONObject(0)
+                        ?.optJSONObject("content")
+                        ?.optJSONArray("parts")
+                        ?.optJSONObject(0)
+                        ?.optString("text", "")
+                        .orEmpty()
+                    
+                    if (textOut.isNotBlank()) {
+                        true to textOut
+                    } else {
+                        false to "Resposta vazia do Gemini"
+                    }
+                }
+            } catch (e: Exception) {
+                false to "Falha na requisição Gemini: ${e.message}"
+            }
         }
 
         if (cmd.startsWith("web:", ignoreCase = true)) {
