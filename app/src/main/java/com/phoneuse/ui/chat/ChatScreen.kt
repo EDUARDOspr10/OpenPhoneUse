@@ -1199,13 +1199,21 @@ fun ChatScreen(
                                 trackColor = androidx.compose.ui.graphics.Color(0xFF334155)
                             )
                             Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = ag.lastOutput,
-                                color = androidx.compose.ui.graphics.Color(0xFFCBD5E1),
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                                                    var expanded by androidx.compose.runtime.remember(ag.id) { androidx.compose.runtime.mutableStateOf(true) }
+                        Text(
+                            text = if (expanded) "Ocultar detalhes ▲" else "Ler resposta completa ▼",
+                            color = androidx.compose.ui.graphics.Color(0xFF38BDF8),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable { expanded = !expanded }.padding(vertical = 2.dp)
+                        )
+                        Text(
+                            text = ag.lastOutput,
+                            color = androidx.compose.ui.graphics.Color(0xFFCBD5E1),
+                            fontSize = 12.sp,
+                            maxLines = if (expanded) Int.MAX_VALUE else 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         }
                     }
                 }
@@ -1218,14 +1226,20 @@ fun ChatScreen(
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold
                     )
-                    logsList.take(3).forEach { log ->
-                        Text(
-                            text = "${log.time} [${log.level}] ${log.message}",
-                            color = androidx.compose.ui.graphics.Color(0xFF94A3B8),
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                                        androidx.compose.foundation.layout.Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 200.dp)
+                            .verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        logsList.forEach { log ->
+                            Text(
+                                text = "[${log.time}] [${log.level}] ${log.message}",
+                                color = androidx.compose.ui.graphics.Color(0xFF94A3B8),
+                                fontSize = 11.sp
+                            )
+                        }
                     }
                 }
             }
