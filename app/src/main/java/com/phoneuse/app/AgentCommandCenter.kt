@@ -238,23 +238,27 @@ object AgentCommandCenter {
                     val bodyStr = response.body?.string().orEmpty()
                     if (response.code == 429) {
                         val q = java.net.URLEncoder.encode(promptAi, "UTF-8")
-                        val host = listOf("news", "google", "com").joinToString(".")
-                        val rssReq = Request.Builder().url("https://" + host + "/rss/search?q=" + q + "&hl=pt-BR&gl=BR&ceid=BR:pt-419").build()
-                        val xml = client.newCall(rssReq).execute().use { it.body?.string().orEmpty() }
-                        val factory = org.xmlpull.v1.XmlPullParserFactory.newInstance()
-                        val parser = factory.newPullParser()
-                        parser.setInput(java.io.StringReader(xml))
-                        val titles = mutableListOf<String>()
-                        var event = parser.eventType
-                        while (event != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
-                            if (event == org.xmlpull.v1.XmlPullParser.START_TAG && parser.name == "title") {
-                                val t = parser.nextText().trim()
-                                if (t.isNotBlank()) titles.add(t)
+                        val wikiHost = listOf("pt", "wikipedia", "org").joinToString(".")
+                        val wikiUrl = "https://" + wikiHost + "/w/api.php?action=query&generator=search&gsrsearch=" + q + "&gsrlimit=2&prop=extracts&exintro=1&explaintext=1&format=json"
+                        val wikiReq = Request.Builder().url(wikiUrl).header("User-Agent", "OpenPhoneUse/1.0").build()
+                        val wikiJson = runCatching { client.newCall(wikiReq).execute().use { it.body?.string().orEmpty() } }.getOrDefault("")
+                        val pages = runCatching { org.json.JSONObject(wikiJson).optJSONObject("query")?.optJSONObject("pages") }.getOrNull()
+                        val summaries = mutableListOf<String>()
+                        if (pages != null) {
+                            val keys = pages.keys()
+                            while (keys.hasNext()) {
+                                val pg = pages.optJSONObject(keys.next())
+                                val title = pg?.optString("title").orEmpty()
+                                val extract = pg?.optString("extract").orEmpty().trim()
+                                if (extract.isNotBlank()) summaries.add(title + ": " + extract)
                             }
-                            event = parser.next()
                         }
-                        val top = titles.drop(1).take(5)
-                        return@use if (top.isNotEmpty()) true to top.joinToString(" | ") else false to "Sem resultados no RSS"
+                        if (summaries.isNotEmpty()) {
+                            return@use true to summaries.joinToString("
+
+")
+                        }
+                        return@use searchWebQuick(promptAi)
                     }
                     if (!response.isSuccessful) {
                         return@use false to "Erro Gemini: $bodyStr"
@@ -332,4 +336,25 @@ object AgentCommandCenter {
         } catch (e: Exception) {
             false to "Erro web: ${e.message}"
         }
+    
+    fun getSummaryReport(): String {
+        val ags = _agents.value
+        val logs = _logs.value
+        if (ags.isEmpty() && logs.isEmpty()) return "Nenhum agente ativo ou historico na Central no momento."
+        val sb = StringBuilder()
+        if (ags.isNotEmpty()) {
+            sb.appendLine("=== AGENTES NA CENTRAL ===")
+            ags.forEach { a ->
+                sb.appendLine("- ${a.name} [${a.status.label}]: ${a.lastOutput}")
+            }
+        }
+        if (logs.isNotEmpty()) {
+            sb.appendLine("=== HISTORICO RECENTE ===")
+            logs.take(10).forEach { l ->
+                sb.appendLine("[${l.time}] [${l.level}] ${l.message}")
+            }
+        }
+        return sb.toString().trim()
     }
+
+}

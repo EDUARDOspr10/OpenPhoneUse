@@ -403,7 +403,15 @@ object GeminiLiveSession {
             put(JSONObject().apply {
                 put("functionDeclarations", JSONArray().apply {
                     put(JSONObject().apply {
-            put("name", "spawn_agent")
+            put("name", "check_agents")
+                    put("description", "Le o status, os resultados completos e o historico recente (passado e presente) de todos os agentes da Central (AI Command Center).")
+                    put("parameters", JSONObject().apply {
+                        put("type", "OBJECT")
+                        put("properties", JSONObject())
+                    })
+                })
+                put(JSONObject().apply {
+                    put("name", "spawn_agent")
             put("description", "Cria, abre e exibe AO VIVO um sub-agente autônomo de IA diretamente no painel visual da Central (AI Command Center) na tela do usuário, mostrando status Online e o resultado da pesquisa ou monitoramento em tempo real.")
             put("parameters", JSONObject().apply {
                 put("type", "OBJECT")
@@ -693,7 +701,8 @@ object GeminiLiveSession {
                             val args = call.optJSONObject("args") ?: JSONObject()
                             AppDebugLog.log("LIVE_TOOL", "Ferramenta: $name args=${args.toString().take(120)}")
                                         val resultText = when (name) {
-                                "spawn_agent" -> runInCommandCenter(
+                                "check_agents" -> AgentCommandCenter.getSummaryReport()
+                "spawn_agent" -> runInCommandCenter(
                     args.optString("nome", "Agente IA"),
                     args.optString("tarefa"),
                     args.optInt("intervalo_segundos", 0),
