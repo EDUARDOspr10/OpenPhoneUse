@@ -246,7 +246,7 @@ object AgentCommandCenter {
                         val q = java.net.URLEncoder.encode(cleanQ, "UTF-8")
                         val wikiHost = listOf("pt", "wikipedia", "org").joinToString(".")
                         val wikiUrl = "https://" + wikiHost + "/w/api.php?action=query&generator=search&gsrsearch=" + q + "&gsrlimit=2&prop=extracts&exintro=1&explaintext=1&format=json"
-                        val wikiReq = Request.Builder().url(wikiUrl).header("User-Agent", "OpenPhoneUse/1.0").build()
+                        val wikiReq = Request.Builder().url(wikiUrl).header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36").build()
                         val wikiJson = runCatching { client.newCall(wikiReq).execute().use { it.body?.string().orEmpty() } }.getOrDefault("")
                         val pages = runCatching { org.json.JSONObject(wikiJson).optJSONObject("query")?.optJSONObject("pages") }.getOrNull()
                         val summaries = mutableListOf<String>()
@@ -363,6 +363,11 @@ object AgentCommandCenter {
         }
     
     fun getSummaryReport(): String {
+        var waitMs = 0
+        while (waitMs < 4000 && _agents.value.any { it.status.label.contains("Analisando", ignoreCase = true) }) {
+            try { Thread.sleep(400) } catch (_: Exception) { break }
+            waitMs += 400
+        }
         val ags = _agents.value
         val logs = _logs.value
         if (ags.isEmpty() && logs.isEmpty()) return "Nenhum agente ativo ou historico na Central no momento."
