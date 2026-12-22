@@ -216,7 +216,7 @@ object AgentCommandCenter {
             if (apiKey.isBlank()) {
                 return false to "Chave da API Gemini não configurada"
             }
-            val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey"
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent?key=$apiKey"
             val bodyJson = JSONObject().apply {
                 put("contents", org.json.JSONArray().put(JSONObject().apply {
                     put("parts", org.json.JSONArray().put(JSONObject().apply {
