@@ -237,7 +237,13 @@ object AgentCommandCenter {
                 client.newCall(request).execute().use { response ->
                     val bodyStr = response.body?.string().orEmpty()
                     if (response.code == 429) {
-                        val q = java.net.URLEncoder.encode(promptAi, "UTF-8")
+                        val stopWords = setOf("pesquise", "pesquisar", "busque", "buscar", "procure", "procurar", "me", "de", "dê", "um", "uma", "resumo", "resuma", "sobre", "as", "os", "principais", "notícias", "noticias", "hoje")
+                        val cleanQ = promptAi.lowercase()
+                            .split(" ", ",", ".", "?", "!")
+                            .filter { it.isNotBlank() && it !in stopWords }
+                            .joinToString(" ")
+                            .ifBlank { promptAi }
+                        val q = java.net.URLEncoder.encode(cleanQ, "UTF-8")
                         val wikiHost = listOf("pt", "wikipedia", "org").joinToString(".")
                         val wikiUrl = "https://" + wikiHost + "/w/api.php?action=query&generator=search&gsrsearch=" + q + "&gsrlimit=2&prop=extracts&exintro=1&explaintext=1&format=json"
                         val wikiReq = Request.Builder().url(wikiUrl).header("User-Agent", "OpenPhoneUse/1.0").build()
@@ -256,7 +262,28 @@ object AgentCommandCenter {
                         if (summaries.isNotEmpty()) {
                             return@use true to summaries.joinToString(Character.toString(10.toChar()) + Character.toString(10.toChar()))
                         }
-                        return@use searchWebQuick(promptAi)
+                        val newsHost = listOf("news", "google", "com").joinToString(".")
+                        val rssUrl = "https://" + newsHost + "/rss/search?q=" + q + "&hl=pt-BR&gl=BR&ceid=BR:pt-419"
+                        val rssReq = Request.Builder().url(rssUrl).header("User-Agent", "Mozilla/5.0").build()
+                        val xml = runCatching { client.newCall(rssReq).execute().use { it.body?.string().orEmpty() } }.getOrDefault("")
+                        val items = xml.split("<item>").drop(1).take(5).mapNotNull { chunk ->
+                            val t = chunk.substringAfter("<title>", "").substringBefore("</title>", "")
+                                .replace("<![CDATA[", "").replace("]]>", "").trim()
+                            val rawD = chunk.substringAfter("<description>", "").substringBefore("</description>", "")
+                                .replace("<![CDATA[", "").replace("]]>", "").replace("&nbsp;", " ")
+                            val d = rawD.split("<").joinToString(" ") { it.substringAfter(">") }
+                                .split(" ").filter { it.isNotBlank() }.joinToString(" ").trim()
+                            when {
+                                t.isNotBlank() && d.isNotBlank() -> "• " + t + " — " + d
+                                t.isNotBlank() -> "• " + t
+                                else -> null
+                            }
+                        }
+                        return@use if (items.isNotEmpty()) {
+                            true to items.joinToString(Character.toString(10.toChar()))
+                        } else {
+                            false to "Nenhum resultado encontrado para: " + cleanQ
+                        }
                     }
                     if (!response.isSuccessful) {
                         return@use false to "Erro Gemini: $bodyStr"
