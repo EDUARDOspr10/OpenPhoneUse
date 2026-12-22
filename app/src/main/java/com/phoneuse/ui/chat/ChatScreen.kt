@@ -1157,7 +1157,8 @@ fun ChatScreen(
                             com.phoneuse.app.AgentCommandCenter.AgentStatus.EXECUTING -> androidx.compose.ui.graphics.Color(0xFF22C55E)
                             com.phoneuse.app.AgentCommandCenter.AgentStatus.ANALYZING -> androidx.compose.ui.graphics.Color(0xFF38BDF8)
                             com.phoneuse.app.AgentCommandCenter.AgentStatus.WAITING -> androidx.compose.ui.graphics.Color(0xFFF59E0B)
-                            com.phoneuse.app.AgentCommandCenter.AgentStatus.ERROR -> androidx.compose.ui.graphics.Color(0xFFEF4444)
+                            com.phoneuse.app.AgentCommandCenter.AgentStatus.COMPLETED -> androidx.compose.ui.graphics.Color(0xFF22C55E)
+                                AgentStatus.ERROR -> androidx.compose.ui.graphics.Color(0xFFEF4444)
                         }
                         Column(
                             modifier = Modifier

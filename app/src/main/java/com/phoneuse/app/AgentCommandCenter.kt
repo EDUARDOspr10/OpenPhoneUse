@@ -25,6 +25,8 @@ object AgentCommandCenter {
         EXECUTING("Executando"),
         ANALYZING("Analisando"),
         WAITING("Aguardando"),
+        COMPLETED("Concluído"),
+        COMPLETED("Concluído"),
         ERROR("Com erro")
     }
 
@@ -249,7 +251,7 @@ object AgentCommandCenter {
                         val q = java.net.URLEncoder.encode(cleanQ, "UTF-8")
                         val wikiHost = listOf("pt", "wikipedia", "org").joinToString(".")
                         val searchUrl = "https://" + wikiHost + "/w/api.php?action=query&list=search&srsearch=" + q + "&srlimit=2&format=json"
-                        val searchReq = Request.Builder().url(searchUrl).header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36").build()
+                        val searchReq = Request.Builder().url(searchUrl).header("User-Agent", "OpenPhoneUse/1.0 (https://github.com; contato@openphoneuse.app) OkHttp/4.12").build()
                         val searchJson = runCatching { client.newCall(searchReq).execute().use { it.body?.string().orEmpty() } }.getOrDefault("")
                         val hits = runCatching { org.json.JSONObject(searchJson).optJSONObject("query")?.optJSONArray("search") }.getOrNull()
                         val pageIds = mutableListOf<String>()
@@ -262,7 +264,7 @@ object AgentCommandCenter {
                         val summaries = mutableListOf<String>()
                         if (pageIds.isNotEmpty()) {
                             val extUrl = "https://" + wikiHost + "/w/api.php?action=query&pageids=" + pageIds.joinToString("|") + "&prop=extracts&exintro=1&explaintext=1&format=json"
-                            val extReq = Request.Builder().url(extUrl).header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36").build()
+                            val extReq = Request.Builder().url(extUrl).header("User-Agent", "OpenPhoneUse/1.0 (https://github.com; contato@openphoneuse.app) OkHttp/4.12").build()
                             val extJson = runCatching { client.newCall(extReq).execute().use { it.body?.string().orEmpty() } }.getOrDefault("")
                             val pages = runCatching { org.json.JSONObject(extJson).optJSONObject("query")?.optJSONObject("pages") }.getOrNull()
                             if (pages != null) {

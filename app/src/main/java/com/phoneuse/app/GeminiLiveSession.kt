@@ -238,10 +238,55 @@ object GeminiLiveSession {
     }
 
     var lastActiveKey: String = ""
+    
+    private var globalBuildWatcherJob: kotlinx.coroutines.Job? = null
+    private fun startAutoBuildWatcher(ctx: android.content.Context) {
+        if (globalBuildWatcherJob?.isActive == true) return
+        globalBuildWatcherJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            var lastNotifiedRunId = 0L
+            var sawInProgress = false
+            while (kotlinx.coroutines.isActive) {
+                try {
+                    val prefs = ctx.getSharedPreferences("giovanna_github_prefs", android.content.Context.MODE_PRIVATE)
+                    val repo = prefs.getString("repo", "").orEmpty().trim()
+                    val token = prefs.getString("token", "").orEmpty().trim()
+                    if (repo.isNotBlank() && token.isNotBlank()) {
+                        val host = listOf("api", "github", "com").joinToString(".")
+                        val url = java.net.URL("https://" + host + "/repos/" + repo + "/actions/runs?per_page=1")
+                        val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                            setRequestProperty("Authorization", "Bearer " + token)
+                            setRequestProperty("Accept", "application/vnd.github+json")
+                            connectTimeout = 10000
+                            readTimeout = 10000
+                        }
+                        if (conn.responseCode in 200..299) {
+                            val body = conn.inputStream.bufferedReader().readText()
+                            val run = org.json.JSONObject(body).optJSONArray("workflow_runs")?.optJSONObject(0)
+                            if (run != null) {
+                                val runId = run.optLong("id", 0L)
+                                val status = run.optString("status", "")
+                                val conclusion = run.optString("conclusion", "")
+                                if (status == "in_progress" || status == "queued") {
+                                    sawInProgress = true
+                                } else if (status == "completed" && sawInProgress && runId != 0L && runId != lastNotifiedRunId) {
+                                    lastNotifiedRunId = runId
+                                    sawInProgress = false
+                                    sendTextInCall("[SISTEMA] O build no GitHub Actions concluiu com resultado: " + conclusion + " (run_id=" + runId + "). Avise o usuário em voz alta agora!")
+                                }
+                            }
+                        }
+                        conn.disconnect()
+                    }
+                } catch (_: Exception) {}
+                kotlinx.coroutines.delay(25000)
+            }
+        }
+    }
+
     fun getLiveApiKey(context: Context): String {
         val saved = context.applicationContext.getSharedPreferences("live_voice_prefs", Context.MODE_PRIVATE)
             .getString("gemini_key", "").orEmpty().trim()
-        if (saved.length > 10) return saved.also { lastActiveKey = it }
+        if (saved.length > 10) return saved.also { lastActiveKey = it; startAutoBuildWatcher(ctx.applicationContext) }
 
         val prefsDir = File(context.applicationInfo.dataDir, "shared_prefs")
         val fileNames = prefsDir.listFiles()?.map { it.nameWithoutExtension }.orEmpty()
