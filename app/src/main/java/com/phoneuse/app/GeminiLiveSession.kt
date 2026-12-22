@@ -402,16 +402,17 @@ object GeminiLiveSession {
             put(JSONObject().apply {
                 put("functionDeclarations", JSONArray().apply {
                     put(JSONObject().apply {
-                        put("name", "spawn_agent")
-                        put("description", "Cria e executa um sub-agente autônomo de IA dentro da Central (AI Command Center) para realizar pesquisas, análises ou tarefas complexas em segundo plano.")
-                        put("parameters", JSONObject().apply {
-                            put("type", "OBJECT")
-                            put("properties", JSONObject().apply {
-                                put("nome", JSONObject().apply { put("type", "STRING"); put("description", "Nome curto do agente (ex: Pesquisador 3D, Analista GitHub)") })
-                                put("tarefa", JSONObject().apply { put("type", "STRING"); put("description", "Instrução completa do que o agente deve fazer") })
-                            })
-                            put("required", JSONArray().apply { put("nome"); put("tarefa") })
-                        })
+            put("name", "spawn_agent")
+            put("description", "Cria, abre e exibe AO VIVO um sub-agente autônomo de IA diretamente no painel visual da Central (AI Command Center) na tela do usuário, mostrando status Online e o resultado da pesquisa ou monitoramento em tempo real.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("nome", JSONObject().apply { put("type", "STRING"); put("description", "Nome curto do agente (ex: Pesquisador El Gato)") })
+                    put("tarefa", JSONObject().apply { put("type", "STRING"); put("description", "Instrução completa do que o agente deve pesquisar ou executar") })
+                    put("intervalo_segundos", JSONObject().apply { put("type", "INTEGER"); put("description", "Opcional: intervalo em segundos para monitoramento contínuo (ex: 30). Use 0 para pesquisa única.") })
+                })
+                put("required", JSONArray().apply { put("nome"); put("tarefa") })
+            })
                     })
                         put(JSONObject().apply {
                         put("name", "setup_github_repo")
@@ -1067,6 +1068,7 @@ object GeminiLiveSession {
     }
 
     private fun runInCommandCenter(agentName: String, task: String, intervalSec: Int = 0, cmd: String = ""): String {
+        runCatching { AgentCommandCenter.init(context) }
         runCatching { AgentCommandCenter.openPanel() }
         val finalCmd = cmd.trim().ifBlank { "ai: $task" }
         val agentId = AgentCommandCenter.spawnAgent(agentName, task, finalCmd, intervalSec, autoOpenPanel = true)
