@@ -134,11 +134,13 @@ object AgentCommandCenter {
                 val result = executeAction(cleanCmd)
                 if (result.first) {
                     _tasksCount.value += 1
-                    val shortOut = result.second.replace("\n", " ").take(80).ifBlank { "Concluído" }
-                    updateAgent(id, AgentStatus.ANALYZING, 1.0f, shortOut)
-                    addLog("OK", "$cleanName: $shortOut")
+                                        val fullOut = result.second.trim().ifBlank { "Concluído" }
+                    val isDone = (intervalSeconds <= 0 || isOneShotUntilSuccess)
+                    val nextStatus = if (isDone) AgentStatus.values().firstOrNull { it.name.contains("COMPLET", true) || it.name.contains("DONE", true) || it.name.contains("IDLE", true) } ?: AgentStatus.ANALYZING else AgentStatus.ANALYZING
+                    updateAgent(id, nextStatus, 1.0f, fullOut)
+                    addLog("OK", cleanName + ": " + fullOut)
 
-                    if (intervalSeconds <= 0 || isOneShotUntilSuccess) {
+                    if (isDone) {
                         appCtx?.let { ctx ->
                             GiovannaSpeaker.speak(ctx, "Eduardo, o agente $cleanName concluiu a missão!")
                         }
@@ -245,7 +247,7 @@ object AgentCommandCenter {
                             .ifBlank { promptAi }
                         val q = java.net.URLEncoder.encode(cleanQ, "UTF-8")
                         val wikiHost = listOf("pt", "wikipedia", "org").joinToString(".")
-                        val wikiUrl = "https://" + wikiHost + "/w/api.php?action=query&generator=search&gsrsearch=" + q + "&gsrlimit=2&prop=extracts&exintro=1&explaintext=1&format=json"
+                        val wikiUrl = "https://" + wikiHost + "/w/api.php?action=query&generator=search&gsrsearch=" + q + "&gsrlimit=4&prop=extracts&exintro=1&explaintext=1&format=json"
                         val wikiReq = Request.Builder().url(wikiUrl).header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36").build()
                         val wikiJson = runCatching { client.newCall(wikiReq).execute().use { it.body?.string().orEmpty() } }.getOrDefault("")
                         val pages = runCatching { org.json.JSONObject(wikiJson).optJSONObject("query")?.optJSONObject("pages") }.getOrNull()
