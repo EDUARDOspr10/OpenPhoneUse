@@ -135,7 +135,7 @@ object AgentCommandCenter {
                 if (result.first) {
                     _tasksCount.value += 1
                                         val fullOut = result.second.trim().ifBlank { "Concluído" }
-                    val isDone = (intervalSeconds <= 0 || isOneShotUntilSuccess)
+                    val isDone = (intervalSeconds <= 0 || isOneShotUntilSuccess || (!taskDescription.contains("monitorar", true) && !taskDescription.contains("a cada", true)))
                     val nextStatus = if (isDone) AgentStatus.values().firstOrNull { it.name.contains("COMPLET", true) || it.name.contains("DONE", true) || it.name.contains("IDLE", true) } ?: AgentStatus.ANALYZING else AgentStatus.ANALYZING
                     updateAgent(id, nextStatus, 1.0f, fullOut)
                     addLog("OK", cleanName + ": " + fullOut)
@@ -239,26 +239,39 @@ object AgentCommandCenter {
                 client.newCall(request).execute().use { response ->
                     val bodyStr = response.body?.string().orEmpty()
                     if (response.code == 429) {
-                        val stopWords = setOf("pesquise", "pesquisar", "busque", "buscar", "procure", "procurar", "me", "de", "dê", "um", "uma", "resumo", "resuma", "sobre", "as", "os", "principais", "notícias", "noticias", "hoje")
+                        val stopWords = setOf("pesquise", "pesquisar", "busque", "buscar", "procure", "procurar", "me", "de", "dê", "um", "uma", "resumo", "resuma", "detalhado", "sobre", "historia", "história", "da", "do", "das", "dos", "as", "os", "principais", "notícias", "noticias", "hoje", "agora")
                         val cleanQ = promptAi.lowercase()
-                            .split(" ", ",", ".", "?", "!")
+                            .replace("futebol br", "futebol no brasil")
+                            .split(" ", ",", ".", "?", "!", ":", ";")
                             .filter { it.isNotBlank() && it !in stopWords }
                             .joinToString(" ")
                             .ifBlank { promptAi }
                         val q = java.net.URLEncoder.encode(cleanQ, "UTF-8")
                         val wikiHost = listOf("pt", "wikipedia", "org").joinToString(".")
-                        val wikiUrl = "https://" + wikiHost + "/w/api.php?action=query&generator=search&gsrsearch=" + q + "&gsrlimit=4&prop=extracts&exintro=1&explaintext=1&format=json"
-                        val wikiReq = Request.Builder().url(wikiUrl).header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36").build()
-                        val wikiJson = runCatching { client.newCall(wikiReq).execute().use { it.body?.string().orEmpty() } }.getOrDefault("")
-                        val pages = runCatching { org.json.JSONObject(wikiJson).optJSONObject("query")?.optJSONObject("pages") }.getOrNull()
+                        val searchUrl = "https://" + wikiHost + "/w/api.php?action=query&list=search&srsearch=" + q + "&srlimit=2&format=json"
+                        val searchReq = Request.Builder().url(searchUrl).header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36").build()
+                        val searchJson = runCatching { client.newCall(searchReq).execute().use { it.body?.string().orEmpty() } }.getOrDefault("")
+                        val hits = runCatching { org.json.JSONObject(searchJson).optJSONObject("query")?.optJSONArray("search") }.getOrNull()
+                        val pageIds = mutableListOf<String>()
+                        if (hits != null) {
+                            for (i in 0 until hits.length()) {
+                                val pid = hits.optJSONObject(i)?.optLong("pageid", 0L) ?: 0L
+                                if (pid > 0L) pageIds.add(pid.toString())
+                            }
+                        }
                         val summaries = mutableListOf<String>()
-                        if (pages != null) {
-                            val keys = pages.keys()
-                            while (keys.hasNext()) {
-                                val pg = pages.optJSONObject(keys.next())
-                                val title = pg?.optString("title").orEmpty()
-                                val extract = pg?.optString("extract").orEmpty().trim()
-                                if (extract.isNotBlank()) summaries.add(title + ": " + extract)
+                        if (pageIds.isNotEmpty()) {
+                            val extUrl = "https://" + wikiHost + "/w/api.php?action=query&pageids=" + pageIds.joinToString("|") + "&prop=extracts&exintro=1&explaintext=1&format=json"
+                            val extReq = Request.Builder().url(extUrl).header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36").build()
+                            val extJson = runCatching { client.newCall(extReq).execute().use { it.body?.string().orEmpty() } }.getOrDefault("")
+                            val pages = runCatching { org.json.JSONObject(extJson).optJSONObject("query")?.optJSONObject("pages") }.getOrNull()
+                            if (pages != null) {
+                                for (pid in pageIds) {
+                                    val pg = pages.optJSONObject(pid)
+                                    val title = pg?.optString("title").orEmpty()
+                                    val extract = pg?.optString("extract").orEmpty().trim()
+                                    if (extract.isNotBlank()) summaries.add(title + ": " + extract)
+                                }
                             }
                         }
                         if (summaries.isNotEmpty()) {
@@ -271,15 +284,7 @@ object AgentCommandCenter {
                         val items = xml.split("<item>").drop(1).take(5).mapNotNull { chunk ->
                             val t = chunk.substringAfter("<title>", "").substringBefore("</title>", "")
                                 .replace("<![CDATA[", "").replace("]]>", "").trim()
-                            val rawD = chunk.substringAfter("<description>", "").substringBefore("</description>", "")
-                                .replace("<![CDATA[", "").replace("]]>", "").replace("&nbsp;", " ")
-                            val d = rawD.split("<").joinToString(" ") { it.substringAfter(">") }
-                                .split(" ").filter { it.isNotBlank() }.joinToString(" ").trim()
-                            when {
-                                t.isNotBlank() && d.isNotBlank() -> "• " + t + " — " + d
-                                t.isNotBlank() -> "• " + t
-                                else -> null
-                            }
+                            if (t.isNotBlank()) "• " + t else null
                         }
                         return@use if (items.isNotEmpty()) {
                             true to items.joinToString(Character.toString(10.toChar()))
