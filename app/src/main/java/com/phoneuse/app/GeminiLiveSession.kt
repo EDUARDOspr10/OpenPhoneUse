@@ -1164,15 +1164,27 @@ object GeminiLiveSession {
             val apiHost = listOf("api", "github", "com").joinToString(".")
             val rawHost = listOf("raw", "githubusercontent", "com").joinToString(".")
             val cleanExt = ext.trim().removePrefix(".").lowercase()
-            val qEnc = URLEncoder.encode(if (cleanExt.isNotEmpty()) "$query $cleanExt" else query, "UTF-8")
-            val searchUrl = URL("https://$apiHost/search/repositories?q=$qEnc&per_page=10")
-            val conn = (searchUrl.openConnection() as HttpURLConnection).apply {
-                setRequestProperty("User-Agent", "OpenPhoneUse-Android")
-                connectTimeout = 12000
-                readTimeout = 15000
+            val baseTopic = query.lowercase()
+                .replace("glb", "").replace("gltf", "").replace("obj", "").replace("3d", "")
+                .split(" ").filter { it.isNotBlank() }.joinToString(" ").ifBlank { query }
+            val queriesToTry = listOf("$baseTopic glb", "$baseTopic 3d", "kenney 3d", "KhronosGroup glTF-Sample-Assets")
+            val allRepos = mutableListOf<JSONObject>()
+            for (qTry in queriesToTry) {
+                val qEnc = URLEncoder.encode(qTry, "UTF-8")
+                val searchUrl = URL("https://$apiHost/search/repositories?q=$qEnc&per_page=6")
+                val conn = (searchUrl.openConnection() as HttpURLConnection).apply {
+                    setRequestProperty("User-Agent", "OpenPhoneUse-Android")
+                    connectTimeout = 10000
+                    readTimeout = 12000
+                }
+                val items = runCatching { JSONObject(conn.inputStream.bufferedReader().readText()).optJSONArray("items") }.getOrNull()
+                if (items != null) {
+                    for (k in 0 until items.length()) allRepos.add(items.getJSONObject(k))
+                }
+                if (allRepos.size >= 6) break
             }
-            val reposJson = JSONObject(conn.inputStream.bufferedReader().readText()).optJSONArray("items") ?: JSONArray()
-            val word = query.trim().lowercase().split(" ").firstOrNull().orEmpty()
+            val reposJson = JSONArray(allRepos)
+            val topicWords = baseTopic.split(" ").filter { it.length > 2 }
             for (i in 0 until reposJson.length()) {
                 val repo = reposJson.getJSONObject(i)
                 val fullName = repo.getString("full_name")
@@ -1187,7 +1199,7 @@ object GeminiLiveSession {
                     val path = tree.getJSONObject(j).optString("path")
                     val low = path.lowercase()
                     val matchExt = if (cleanExt.isNotEmpty()) low.endsWith(".$cleanExt") else (low.endsWith(".glb") || low.endsWith(".obj") || low.endsWith(".py"))
-                    if (matchExt && (word.isEmpty() || low.contains(word))) {
+                    if (matchExt && (topicWords.isEmpty() || topicWords.any { low.contains(it) } || low.endsWith(".glb"))) {
                         val rawUrl = "https://$rawHost/$fullName/$branch/${path.split("/").joinToString("/") { URLEncoder.encode(it, "UTF-8").replace("+", "%20") }}"
                         val dlConn = (URL(rawUrl).openConnection() as HttpURLConnection).apply {
                             setRequestProperty("User-Agent", "OpenPhoneUse-Android")
